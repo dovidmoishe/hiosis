@@ -1,0 +1,2 @@
+ALTER TABLE "teams" DROP CONSTRAINT "team_normalised_name_ck";--> statement-breakpoint
+ALTER TABLE "teams" ADD CONSTRAINT "team_normalised_name_ck" CHECK ("teams"."normalised_name" = lower(btrim(regexp_replace("teams"."name", '[[:space:]]+', ' ', 'g'))) and length("teams"."normalised_name") between 2 and 80);

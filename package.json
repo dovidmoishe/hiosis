@@ -1,0 +1,29 @@
+{
+  "name": "immortalz",
+  "private": true,
+  "packageManager": "pnpm@11.22.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @immortalz/api --filter @immortalz/web dev",
+    "dev:api": "pnpm --filter @immortalz/api dev",
+    "dev:web": "pnpm --filter @immortalz/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint:check",
+    "test": "pnpm -r test",
+    "test:db": "pnpm --filter @immortalz/api test:db",
+    "test:server": "pnpm --filter @immortalz/api test:server",
+    "db:migrate": "pnpm --filter @immortalz/api db:migrate",
+    "db:seed": "pnpm --filter @immortalz/api db:seed",
+    "db:local": "node scripts/local-postgres.mjs",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:db && pnpm build",
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:auth": "node scripts/auth-smoke.mjs"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^18.4.0-beta.17",
+    "playwright-core": "^1.65.1"
+  }
+}
