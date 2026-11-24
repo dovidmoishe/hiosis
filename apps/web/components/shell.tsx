@@ -14,7 +14,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <div className="main-column">
       <header className="topbar"><span className="topbar-label">SAME GAMES. <strong>BIGGER POSSIBILITIES.</strong></span><AccountShortcut/></header>
       <main id="main" tabIndex={-1}>{children}</main>
-      <footer className="footer"><span>HIOSIS <span className="footer-parent">/ A PRODUCT BY IMMORTALZ GAMING</span></span><Link href="/competitions">Tournaments <Icon name="arrow" size={14}/></Link></footer>
+      <footer className="footer"><span>HIOSIS <span className="footer-parent">/ A PRODUCT BY IMMORTALZ GAMING</span></span><Link href="/tournaments">Tournaments <Icon name="arrow" size={14}/></Link></footer>
     </div>
   </div>;
 }

@@ -6,9 +6,11 @@ import { Icon } from './icons';
 
 const items = [
   { href: '/', label: 'Arena', icon: 'arena' },
-  { href: '/competitions', label: 'Tournaments', icon: 'tournament' },
+  { href: '/tournaments', label: 'Tournaments', icon: 'tournament' },
   { href: '/dashboard', label: 'My account', icon: 'user' },
+  { href: '/games', label: 'My games', icon: 'arena' },
   { href: '/teams', label: 'My team', icon: 'team' },
+  { href: '/readiness', label: 'Readiness', icon: 'activity' },
   { href: '/organiser', label: 'Organiser', icon: 'organiser' },
 ] as const;
 

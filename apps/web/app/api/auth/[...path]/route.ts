@@ -41,12 +41,12 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     });
     const data = await upstream.json();
     const response = NextResponse.json(
-      upstream.ok && (path === 'otp/finish' || path === 'session')
+      upstream.ok && !data.reviewRequired && (path === 'otp/finish' || path === 'session')
         ? { providerSession: data.providerSession, expiresAt: data.expiresAt }
         : data,
       { status: upstream.status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } },
     );
-    if (upstream.ok && (path === 'otp/finish' || path === 'session')) {
+    if (upstream.ok && !data.reviewRequired && (path === 'otp/finish' || path === 'session')) {
       if (typeof data.token !== 'string' || !/^[\w-]{43}$/.test(data.token)) return responseError('Unable to establish a session', 502);
       response.cookies.set(COOKIE, data.token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', expires: new Date(data.expiresAt) });
     }

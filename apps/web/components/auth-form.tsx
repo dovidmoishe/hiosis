@@ -41,7 +41,8 @@ export function AuthForm({ mode = 'sign-in' }: { mode?: 'sign-in' | 'sign-up' | 
     if (!challenge) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      await completeEmail(challenge.challengeId, challenge.otpEncryptionTargetBundle, code);
+      const result=await completeEmail(challenge.challengeId, challenge.otpEncryptionTargetBundle, code);
+      if(result?.reviewRequired){setNotice(`Staff review requested. Reference: ${result.recoveryRequestId}. After approval, request a fresh email code in this browser.`);return;}
       router.replace('/dashboard'); router.refresh();
     } catch (e) { setError(authMessage(e)); }
     finally { setBusy(false); }

@@ -1,6 +1,7 @@
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Add01Icon,
+  Activity01Icon,
   ArrowUpRight01Icon,
   ChampionIcon,
   Copy01Icon,
@@ -16,6 +17,7 @@ import {
 
 const icons = {
   add: Add01Icon,
+  activity: Activity01Icon,
   arrow: ArrowUpRight01Icon,
   arena: Home01Icon,
   copy: Copy01Icon,

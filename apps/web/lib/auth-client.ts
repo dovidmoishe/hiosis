@@ -46,7 +46,7 @@ export async function completeEmail(challengeId: string, bundle: string, code: s
   // A network interruption after verification can retry the signed finish request
   // without asking Turnkey to consume the same code a second time. Memory only.
   const pending = completions.get(challengeId);
-  if (pending) { await authRequest('otp/finish', pending); completions.delete(challengeId); return; }
+  if (pending) { const result=await authRequest<{reviewRequired?:boolean;recoveryRequestId?:string}>('otp/finish', pending); if(!result.reviewRequired)completions.delete(challengeId); return result; }
   const { client, publicKey } = await keyClient();
   const { encryptOtpCodeToBundle } = await import('@turnkey/crypto');
   const { getClientSignatureMessageForLogin, getClientSignatureMessageForSignup } = await import('@turnkey/core');
@@ -57,8 +57,9 @@ export async function completeEmail(challengeId: string, bundle: string, code: s
   const signed = async (message: string) => ({ publicKey, scheme: 'CLIENT_SIGNATURE_SCHEME_API_P256', message, signature: await client.sign(message) });
   const completion = { challengeId, verificationToken: verified.verificationToken, loginSignature: await signed(login.message), signupSignature: await signed(signup.message) };
   completions.clear(); completions.set(challengeId, completion);
-  await authRequest('otp/finish', completion);
-  completions.delete(challengeId);
+  const result=await authRequest<{reviewRequired?:boolean;recoveryRequestId?:string}>('otp/finish', completion);
+  if(!result.reviewRequired)completions.delete(challengeId);
+  return result;
 }
 
 export async function loginPasskey(config: AuthConfig) {
