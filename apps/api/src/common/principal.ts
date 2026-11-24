@@ -12,6 +12,7 @@ import type { Request } from 'express';
 export const VERIFIED_PRINCIPAL = Symbol('verified-principal');
 export interface Principal {
   userId: string;
+  sessionId?: string;
   capabilities: ReadonlySet<string>;
 }
 export type PrincipalRequest = Request & { [VERIFIED_PRINCIPAL]?: Principal };

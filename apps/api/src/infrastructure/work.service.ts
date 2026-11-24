@@ -137,7 +137,7 @@ export class WorkService {
         sql`update background_jobs set state='failed', locked_by=null, lease_expires_at=null, last_error_code='LEASE_EXHAUSTED' where state='running' and lease_expires_at <= now() and attempts >= max_attempts`,
       );
       const result = await tx.execute<{ id: string }>(
-        sql`select id from background_jobs where attempts < max_attempts and ((state='pending' and run_after <= now()) or (state='running' and lease_expires_at <= now())) order by run_after,id for update skip locked limit 1`,
+        sql`select id from background_jobs where attempts < max_attempts and ((state='pending' and run_after <= now()) or (state='running' and lease_expires_at <= now())) order by case when type='broadcast.stop' then 0 else 1 end,run_after,id for update skip locked limit 1`,
       );
       if (!result.rows[0]) return undefined;
       const token = `${worker}_${randomUUID()}`;

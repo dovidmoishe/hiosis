@@ -100,6 +100,13 @@ export function configureHttp(app: INestApplication): void {
     },
   );
   app.use(
+    '/api/v1/broadcast/webhook',
+    raw({
+      type: ['application/webhook+json', 'application/json'],
+      limit: '64kb',
+    }),
+  );
+  app.use(
     '/api/v1/media',
     raw({ type: ['image/png', 'image/jpeg', 'application/pdf'], limit: '5mb' }),
   );

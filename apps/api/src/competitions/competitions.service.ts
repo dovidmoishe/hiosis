@@ -1,0 +1,1132 @@
+import { PublicService } from '../public/public.service';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { and, eq, isNull, desc, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { DatabaseService } from '../../lib/db/database.service';
+import * as s from '../../lib/db/schema';
+import { AccessService } from '../access/access.service';
+import {
+  EligibilityService,
+  type EligibilityTx as Tx,
+  validateRequirements,
+} from '../eligibility/eligibility.service';
+import { CatalogueService } from '../catalogue/catalogue.service';
+import { STAFF_LOCK } from '../admin/staff.service';
+import type { Principal } from '../common/principal';
+export type EventInput = {
+  id?: string;
+  version?: number;
+  gameId: string;
+  organisationId?: string;
+  seasonId?: string;
+  category: 'community' | 'official' | 'publisher';
+  name: string;
+  description: string;
+  capacity: number;
+  registrationOpensAt: string;
+  registrationClosesAt: string;
+  participantLockAt: string;
+  startsAt: string;
+  policyId: string;
+  format: string;
+  rosterMin: number;
+  rosterMax: number;
+  lineupSize: number;
+  rules: Record<string, unknown>;
+  reason: string;
+};
+@Injectable()
+export class CompetitionsService {
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly publicViews: PublicService,
+    private readonly access: AccessService,
+    private readonly eligibility: EligibilityService,
+    private readonly catalogue: CatalogueService,
+  ) {}
+  private reason(value: string) {
+    if (value.trim().length < 8 || value.length > 500)
+      throw new BadRequestException('Provide a reason of 8 to 500 characters');
+    return value.trim();
+  }
+  private async platform(a: Principal, tx: Tx) {
+    await this.access.session(a, true, tx);
+    const r = await tx.execute(
+      sql`select 1 where exists(select 1 from permission_grants where user_id=${a.userId} and platform_scope and capability='admin:access' and revoked_at is null) and exists(select 1 from permission_grants where user_id=${a.userId} and platform_scope and capability='staff:manage' and revoked_at is null)`,
+    );
+    if (!r.rows.length)
+      throw new ForbiddenException('Platform competition management required');
+  }
+  private async log(
+    tx: Tx,
+    a: Principal,
+    id: string,
+    action: string,
+    reason: string,
+    data: Record<string, unknown> = {},
+  ) {
+    await tx.insert(s.auditEvents).values({
+      actorId: a.userId,
+      actorKind: 'user',
+      resourceType: 'tournament',
+      resourceId: id,
+      action: `competition.${action}`,
+      reason,
+      after: data,
+      requestId: randomUUID(),
+    });
+  }
+  private async notify(
+    tx: Tx,
+    event: typeof s.tournaments.$inferSelect,
+    type: string,
+    reason: string,
+  ) {
+    const owners = await tx.execute<{ id: string }>(
+      sql`select distinct t.owner_id as id from applications a join teams t on t.id=a.team_id where a.tournament_id=${event.id}`,
+    );
+    for (const owner of owners.rows)
+      await tx.insert(s.notifications).values({
+        userId: owner.id,
+        tournamentId: event.id,
+        gameId: event.gameId,
+        type: `competition.${type}`,
+        payload: { reason },
+        essential: true,
+        dedupeKey: randomUUID(),
+      });
+  }
+  private async clock(tx: Tx) {
+    return new Date(
+      (await tx.execute<{ now: string }>(sql`select clock_timestamp() as now`))
+        .rows[0].now,
+    );
+  }
+  private async lock(tx: Tx, id: string) {
+    const [e] = await tx
+      .select()
+      .from(s.tournaments)
+      .where(eq(s.tournaments.id, id));
+    if (!e) throw new NotFoundException('Tournament not found');
+    await this.eligibility.lockGame(tx, e.gameId);
+    const [locked] = await tx
+      .select()
+      .from(s.tournaments)
+      .where(eq(s.tournaments.id, id))
+      .for('update');
+    return locked;
+  }
+  private async rule(tx: Tx, id: string, published = true) {
+    const [r] = await tx
+      .select()
+      .from(s.ruleVersions)
+      .where(
+        and(
+          eq(s.ruleVersions.tournamentId, id),
+          published
+            ? sql`${s.ruleVersions.publishedAt} is not null`
+            : undefined,
+        ),
+      )
+      .orderBy(desc(s.ruleVersions.revision))
+      .limit(1);
+    if (!r) throw new ConflictException('Publish competition rules first');
+    return r;
+  }
+  private rules(r: Record<string, unknown>) {
+    const defaults = {
+      waitingList: true,
+      offerHours: 24,
+      noShowMinutes: 10,
+      appealMinutes: 30,
+      drawMethod: 'random',
+      tieBreaker: 'audited_match',
+      byes: true,
+      teamsPerHeat: 4,
+      advance: 2,
+      matchesPerStage: 1,
+      placementPoints: [10, 6, 3, 1],
+      allowEmergencySubstitutions: false,
+      maxEmergencySubstitutions: 0,
+      broadcastRequired: false,
+      independentVerification: true,
+      disqualificationRule: 'Staff-confirmed rule violation',
+      issuerName: 'Tournament organiser',
+      achievementTypes: ['placement'],
+    };
+    if (Object.keys(r).some((k) => !Object.hasOwn(defaults, k)))
+      throw new BadRequestException('Unsupported rule');
+    const v = { ...defaults, ...r };
+    for (const key of [
+      'waitingList',
+      'byes',
+      'allowEmergencySubstitutions',
+      'broadcastRequired',
+      'independentVerification',
+    ])
+      if (typeof v[key as keyof typeof v] !== 'boolean')
+        throw new BadRequestException('Invalid rule switch');
+    for (const [key, min, max] of [
+      ['offerHours', 1, 168],
+      ['noShowMinutes', 0, 120],
+      ['appealMinutes', 1, 1440],
+      ['teamsPerHeat', 2, 100],
+      ['advance', 1, 99],
+      ['matchesPerStage', 1, 100],
+      ['maxEmergencySubstitutions', 0, 100],
+    ] as const)
+      if (
+        !Number.isInteger(v[key]) ||
+        Number(v[key]) < min ||
+        Number(v[key]) > max
+      )
+        throw new BadRequestException('Invalid rule threshold');
+    if (
+      v.advance >= v.teamsPerHeat ||
+      !['random', 'seeded', 'manual'].includes(v.drawMethod) ||
+      v.tieBreaker !== 'audited_match' ||
+      !Array.isArray(v.placementPoints) ||
+      v.placementPoints.length > 100 ||
+      v.placementPoints.some(
+        (x) => typeof x !== 'number' || !Number.isFinite(x) || x < 0,
+      ) ||
+      typeof v.disqualificationRule !== 'string' ||
+      v.disqualificationRule.length < 8 ||
+      v.disqualificationRule.length > 500 ||
+      typeof v.issuerName !== 'string' ||
+      v.issuerName.length < 2 ||
+      v.issuerName.length > 80 ||
+      !Array.isArray(v.achievementTypes) ||
+      v.achievementTypes.some(
+        (x) => !['placement', 'qualification', 'champion'].includes(x),
+      )
+    )
+      throw new BadRequestException('Invalid competition rules');
+    return v;
+  }
+  async save(a: Principal, i: EventInput) {
+    const reason = this.reason(i.reason),
+      rules = this.rules(i.rules);
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      await this.access.session(a, false, tx);
+      const game = await this.eligibility.lockGame(tx, i.gameId);
+      await this.catalogue.publishedTitle(i.gameId, tx);
+      let old: typeof s.tournaments.$inferSelect | undefined;
+      if (i.id) {
+        old = await this.lock(tx, i.id);
+        await this.access.resource(
+          a,
+          'tournament:manage',
+          { type: 'tournament', id: old.id },
+          tx,
+        );
+        if (
+          old.version !== i.version ||
+          old.gameId !== i.gameId ||
+          old.category !== i.category ||
+          old.organisationId !== (i.organisationId ?? null) ||
+          old.seasonId !== (i.seasonId ?? null)
+        )
+          throw new ConflictException(
+            'Reload the event; ownership and title cannot change',
+          );
+        if (old.state !== 'draft')
+          throw new ConflictException(
+            'Published configuration is frozen; use admission controls for deadlines/capacity',
+          );
+      } else {
+        const [user] = await tx
+          .select()
+          .from(s.users)
+          .where(eq(s.users.id, a.userId));
+        if (!user.emailVerifiedAt || !user.profileCompletedAt)
+          throw new ForbiddenException('Complete a verified profile');
+        const suspended = await tx.execute(
+          sql`select 1 from suspensions where user_id=${a.userId} and revoked_at is null and starts_at<=clock_timestamp() and (ends_at is null or ends_at>clock_timestamp()) and (game_id=${i.gameId} or game_id is null and tournament_id is null)`,
+        );
+        if (suspended.rows.length)
+          throw new ForbiddenException('Competition access suspended');
+        if (i.category === 'official') await this.platform(a, tx);
+        if (i.category === 'publisher') {
+          if (!i.organisationId)
+            throw new BadRequestException('Choose an organisation');
+          await this.access.resource(
+            a,
+            'tournaments:create',
+            { type: 'organisation', id: i.organisationId },
+            tx,
+          );
+          const allowed = await tx
+            .select()
+            .from(s.organisationGames)
+            .where(
+              and(
+                eq(s.organisationGames.organisationId, i.organisationId),
+                eq(s.organisationGames.gameId, i.gameId),
+                isNull(s.organisationGames.revokedAt),
+              ),
+            );
+          if (!allowed.length)
+            throw new ForbiddenException(
+              'Organisation title is not authorised',
+            );
+        }
+      }
+      if (
+        (i.category !== 'official' && i.seasonId) ||
+        (i.category !== 'publisher' && i.organisationId)
+      )
+        throw new BadRequestException('Invalid organiser category');
+      if (i.seasonId) {
+        const [season] = await tx
+          .select()
+          .from(s.seasons)
+          .where(eq(s.seasons.id, i.seasonId));
+        if (!season || season.gameId !== i.gameId || season.archivedAt)
+          throw new BadRequestException('Season does not match title');
+      }
+      const dates = [
+        i.registrationOpensAt,
+        i.registrationClosesAt,
+        i.participantLockAt,
+        i.startsAt,
+      ].map((x) => new Date(x));
+      if (
+        dates.some((d) => !Number.isFinite(+d)) ||
+        !(
+          +dates[0] < +dates[1] &&
+          +dates[1] <= +dates[2] &&
+          +dates[2] <= +dates[3]
+        )
+      )
+        throw new BadRequestException('Use opening < closing <= lock <= start');
+      if (
+        !Array.isArray(game.policy.formats) ||
+        !game.policy.formats.includes(i.format) ||
+        i.rosterMin < game.rosterMin ||
+        i.rosterMax > game.rosterMax ||
+        i.rosterMin > i.rosterMax ||
+        i.lineupSize < 1 ||
+        i.lineupSize > i.rosterMin
+      )
+        throw new BadRequestException('Invalid title format or roster');
+      const [policy] = await tx
+        .select()
+        .from(s.eligibilityPolicies)
+        .where(eq(s.eligibilityPolicies.id, i.policyId));
+      if (
+        !policy?.publishedAt ||
+        policy.gameId !== i.gameId ||
+        (policy.tournamentId && policy.tournamentId !== old?.id)
+      )
+        throw new BadRequestException('Select an applicable published policy');
+      validateRequirements(policy.requirements);
+      const values = {
+        gameId: i.gameId,
+        ownerId: old?.ownerId ?? a.userId,
+        organisationId: i.organisationId ?? null,
+        seasonId: i.seasonId ?? null,
+        category: i.category,
+        name: i.name.trim(),
+        description: i.description.trim(),
+        capacity: i.capacity,
+        registrationOpensAt: dates[0],
+        registrationClosesAt: dates[1],
+        participantLockAt: dates[2],
+        startsAt: dates[3],
+        version: (old?.version ?? 0) + 1,
+      };
+      const [event] = old
+        ? await tx
+            .update(s.tournaments)
+            .set(values)
+            .where(eq(s.tournaments.id, old.id))
+            .returning()
+        : await tx
+            .insert(s.tournaments)
+            .values({ ...values, slug: randomUUID() })
+            .returning();
+      const previous = await tx
+        .select()
+        .from(s.ruleVersions)
+        .where(eq(s.ruleVersions.tournamentId, event.id))
+        .orderBy(desc(s.ruleVersions.revision))
+        .limit(1);
+      await tx.insert(s.ruleVersions).values({
+        tournamentId: event.id,
+        gameId: i.gameId,
+        revision: (previous[0]?.revision ?? 0) + 1,
+        eligibilityPolicyId: i.policyId,
+        format: i.format,
+        rosterMin: i.rosterMin,
+        rosterMax: i.rosterMax,
+        lineupSize: i.lineupSize,
+        rules,
+        createdBy: a.userId,
+        changeReason: reason,
+      });
+      await this.log(tx, a, event.id, 'draft_saved', reason);
+      return event;
+    });
+  }
+  async season(
+    a: Principal,
+    i: {
+      gameId: string;
+      name: string;
+      startsAt: string;
+      endsAt: string;
+      reason: string;
+    },
+  ) {
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      await this.platform(a, tx);
+      await this.catalogue.publishedTitle(i.gameId, tx);
+      if (+new Date(i.startsAt) >= +new Date(i.endsAt))
+        throw new BadRequestException('Invalid season dates');
+      const [season] = await tx
+        .insert(s.seasons)
+        .values({
+          gameId: i.gameId,
+          name: i.name,
+          slug: randomUUID(),
+          startsAt: new Date(i.startsAt),
+          endsAt: new Date(i.endsAt),
+        })
+        .returning();
+      await this.log(tx, a, season.id, 'season_created', this.reason(i.reason));
+      return season;
+    });
+  }
+  async list() {
+    const { items } = await this.publicViews.discover({}, 100);
+    return { items };
+  }
+  async workspace(a: Principal) {
+    await this.access.session(a, false);
+    const all = await this.database.db
+      .select()
+      .from(s.tournaments)
+      .orderBy(desc(s.tournaments.createdAt))
+      .limit(200);
+    const items = [] as typeof all;
+    for (const e of all)
+      try {
+        if (!(e.category === 'community' && e.ownerId === a.userId))
+          await this.access.resource(a, 'tournament:manage', {
+            type: 'tournament',
+            id: e.id,
+          });
+        items.push(e);
+      } catch {
+        /* scoped */
+      }
+    return {
+      items,
+      seasons: await this.database.db
+        .select()
+        .from(s.seasons)
+        .orderBy(desc(s.seasons.createdAt))
+        .limit(100),
+    };
+  }
+  async manage(a: Principal, id: string) {
+    await this.access.resource(a, 'tournament:manage', {
+      type: 'tournament',
+      id,
+    });
+    const [event] = await this.database.db
+      .select()
+      .from(s.tournaments)
+      .where(eq(s.tournaments.id, id));
+    const rules = await this.database.db.transaction((tx) =>
+      this.rule(tx, id, false),
+    );
+    return { event, rules };
+  }
+  async detail(id: string) {
+    const { event, rules, requirements, organiser } =
+      await this.publicViews.event(id);
+    return { event, rules, requirements, organiser };
+  }
+  async transition(
+    a: Principal,
+    i: {
+      id: string;
+      version: number;
+      action: string;
+      reason: string;
+      capacity?: number;
+      closesAt?: string;
+    },
+  ) {
+    const reason = this.reason(i.reason);
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      const e = await this.lock(tx, i.id);
+      await this.access.resource(
+        a,
+        'tournament:manage',
+        { type: 'tournament', id: e.id },
+        tx,
+      );
+      if (e.version !== i.version)
+        throw new ConflictException('Reload the event');
+      const now = await this.clock(tx);
+      let state = e.state;
+      const changes: Partial<typeof s.tournaments.$inferInsert> = {
+        version: e.version + 1,
+      };
+      if (i.action === 'publish') {
+        await this.platform(a, tx);
+        if (e.state !== 'draft' || e.participantLockAt <= now)
+          throw new ConflictException(
+            'Publication requires a future participant lock',
+          );
+        const r = await this.rule(tx, e.id, false);
+        await tx
+          .update(s.ruleVersions)
+          .set({ publishedAt: now })
+          .where(eq(s.ruleVersions.id, r.id));
+        changes.publishedAt = now;
+        state = 'published';
+      } else if (i.action === 'open') {
+        if (
+          e.state !== 'published' ||
+          now < e.registrationOpensAt ||
+          now >= e.registrationClosesAt
+        )
+          throw new ConflictException('Outside registration window');
+        state = 'registration_open';
+      } else if (i.action === 'close') {
+        if (!['published', 'registration_open'].includes(e.state))
+          throw new ConflictException('Cannot close registration');
+        state = 'registration_closed';
+        changes.registrationClosedAt = now;
+      } else if (i.action === 'adjust') {
+        if (
+          !['published', 'registration_open', 'registration_closed'].includes(
+            e.state,
+          )
+        )
+          throw new ConflictException('Admissions configuration is locked');
+        const occupied = Number(
+          (
+            await tx.execute<{ n: string }>(
+              sql`select (select count(*) from entries where tournament_id=${e.id} and released_at is null)+(select count(*) from waiting_list_offers where tournament_id=${e.id} and state='pending' and expires_at>clock_timestamp()) as n`,
+            )
+          ).rows[0].n,
+        );
+        if (i.capacity !== undefined) {
+          if (i.capacity < occupied)
+            throw new ConflictException(
+              'Capacity is below accepted participants',
+            );
+          changes.capacity = i.capacity;
+        }
+        if (i.closesAt) {
+          const date = new Date(i.closesAt);
+          if (date <= e.registrationOpensAt || date > e.participantLockAt)
+            throw new BadRequestException('Invalid closing deadline');
+          changes.registrationClosesAt = date;
+        }
+        await this.notify(tx, e, 'admission_changed', reason);
+      } else if (i.action === 'lock') {
+        if (e.state !== 'registration_closed')
+          throw new ConflictException('Close and review applications first');
+        const pending = await tx
+          .select()
+          .from(s.applications)
+          .where(
+            and(
+              eq(s.applications.tournamentId, e.id),
+              sql`${s.applications.state} in ('submitted','under_review','waitlisted')`,
+            ),
+          );
+        if (pending.length)
+          throw new ConflictException(
+            'Resolve pending applications and waiting list first',
+          );
+        const accepted = await tx
+          .select()
+          .from(s.entries)
+          .where(
+            and(eq(s.entries.tournamentId, e.id), isNull(s.entries.releasedAt)),
+          );
+        if (accepted.length < 2)
+          throw new ConflictException(
+            'At least two accepted teams are required',
+          );
+        const rostersToLock: string[] = [];
+        for (const entry of accepted) {
+          const r = await tx
+            .select()
+            .from(s.rosterSnapshots)
+            .where(eq(s.rosterSnapshots.entryId, entry.id))
+            .orderBy(desc(s.rosterSnapshots.revision))
+            .limit(1);
+          const decision = await this.eligibility.checkpointInTransaction(tx, {
+            teamId: entry.teamId,
+            tournamentId: e.id,
+            ruleVersionId: r[0].ruleVersionId,
+            checkpoint: 'roster_lock',
+          });
+          if (!decision.allowed) return { blocked: true, decision };
+          rostersToLock.push(r[0].id);
+        }
+        for (const rosterId of rostersToLock)
+          await tx
+            .update(s.rosterSnapshots)
+            .set({ lockedAt: now })
+            .where(eq(s.rosterSnapshots.id, rosterId));
+        state = 'participants_locked';
+      } else if (i.action === 'cancel') {
+        if (
+          ['completed', 'archived', 'cancelled', 'in_progress'].includes(
+            e.state,
+          )
+        )
+          throw new ConflictException('Cannot cancel this competition state');
+        state = 'cancelled';
+        changes.closedAt = now;
+        await tx
+          .update(s.entries)
+          .set({ releasedAt: now, releaseReason: reason })
+          .where(
+            and(eq(s.entries.tournamentId, e.id), isNull(s.entries.releasedAt)),
+          );
+        await tx
+          .update(s.waitingListOffers)
+          .set({ state: 'revoked', respondedAt: now })
+          .where(
+            and(
+              eq(s.waitingListOffers.tournamentId, e.id),
+              eq(s.waitingListOffers.state, 'pending'),
+            ),
+          );
+        await this.notify(tx, e, 'cancelled', reason);
+      } else if (i.action === 'archive') {
+        if (e.state !== 'completed')
+          throw new ConflictException(
+            'Only a completed competition can be archived',
+          );
+        state = 'archived';
+      } else
+        throw new BadRequestException(
+          'Unsupported lifecycle action; scheduling and verified completion belong to their owning phases',
+        );
+      await tx
+        .update(s.tournaments)
+        .set({ ...changes, state })
+        .where(eq(s.tournaments.id, e.id));
+      await this.log(tx, a, e.id, i.action, reason, {
+        previous: e.state,
+        state,
+        ...changes,
+      });
+      return { state };
+    });
+  }
+  async apply(
+    a: Principal,
+    i: {
+      id: string;
+      teamId: string;
+      rosterUserIds: string[];
+      reason?: string;
+      late?: boolean;
+    },
+  ) {
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      const e = await this.lock(tx, i.id);
+      await this.access.resource(
+        a,
+        'team:manage',
+        { type: 'team', id: i.teamId },
+        tx,
+      );
+      const now = await this.clock(tx);
+      if (i.late) {
+        await this.platform(a, tx);
+        this.reason(i.reason ?? '');
+      }
+      if (
+        !e.publishedAt ||
+        !['registration_open', 'registration_closed'].includes(e.state) ||
+        now >= e.participantLockAt ||
+        (!i.late &&
+          (e.state !== 'registration_open' ||
+            now < e.registrationOpensAt ||
+            now >= e.registrationClosesAt ||
+            e.registrationClosedAt))
+      )
+        throw new ConflictException('Applications are closed');
+      const r = await this.rule(tx, e.id);
+      if (!r.rules.waitingList) {
+        const occupied = Number(
+          (
+            await tx.execute<{ n: string }>(
+              sql`select (select count(*) from entries where tournament_id=${e.id} and released_at is null)+(select count(*) from waiting_list_offers where tournament_id=${e.id} and state='pending' and expires_at>clock_timestamp()) as n`,
+            )
+          ).rows[0].n,
+        );
+        if (occupied >= e.capacity)
+          throw new ConflictException(
+            'Capacity reached and waiting list is disabled',
+          );
+      }
+      const previous = await tx
+        .select()
+        .from(s.applications)
+        .where(
+          and(
+            eq(s.applications.teamId, i.teamId),
+            eq(s.applications.tournamentId, e.id),
+          ),
+        );
+      if (previous.length)
+        throw new ConflictException('This team already has an application');
+      const decision = await this.eligibility.checkpointInTransaction(tx, {
+        teamId: i.teamId,
+        tournamentId: e.id,
+        ruleVersionId: r.id,
+        checkpoint: 'application',
+        rosterUserIds: i.rosterUserIds,
+      });
+      if (!decision.allowed) return { blocked: true, decision };
+      const [application] = await tx
+        .insert(s.applications)
+        .values({
+          tournamentId: e.id,
+          teamId: i.teamId,
+          gameId: e.gameId,
+          ruleVersionId: r.id,
+          appliedBy: a.userId,
+          evaluationId: decision.evaluationId,
+          lateOverrideReason: i.late ? i.reason : null,
+        })
+        .returning();
+      await this.log(
+        tx,
+        a,
+        e.id,
+        'applied',
+        i.reason ?? 'Team applied during registration',
+        { applicationId: application.id, rosterUserIds: i.rosterUserIds },
+      );
+      return application;
+    });
+  }
+  async queue(a: Principal, id: string, mine = false) {
+    await this.access.session(a, false);
+    if (!mine)
+      await this.access.resource(a, 'tournament:manage', {
+        type: 'tournament',
+        id,
+      });
+    const rows = await this.database.db
+      .select({
+        application: s.applications,
+        teamName: s.teams.name,
+        ownerId: s.teams.ownerId,
+      })
+      .from(s.applications)
+      .innerJoin(s.teams, eq(s.teams.id, s.applications.teamId))
+      .where(
+        and(
+          eq(s.applications.tournamentId, id),
+          mine ? eq(s.teams.ownerId, a.userId) : undefined,
+        ),
+      )
+      .orderBy(s.applications.submittedAt);
+    return {
+      items: rows,
+      offers: (
+        await this.database.db.execute(
+          sql`select o.id,o.state,o.expires_at as "expiresAt",w.team_id as "teamId" from waiting_list_offers o join waiting_list_entries w on w.id=o.waiting_list_entry_id join teams t on t.id=w.team_id where o.tournament_id=${id} and (${!mine} or t.owner_id=${a.userId}) order by o.created_at desc`,
+        )
+      ).rows,
+    };
+  }
+  private async expire(tx: Tx, id: string, now: Date) {
+    const expired = await tx
+      .update(s.waitingListOffers)
+      .set({ state: 'expired', respondedAt: now })
+      .where(
+        and(
+          eq(s.waitingListOffers.tournamentId, id),
+          eq(s.waitingListOffers.state, 'pending'),
+          sql`${s.waitingListOffers.expiresAt}<=${now.toISOString()}::timestamptz`,
+        ),
+      )
+      .returning();
+    for (const offer of expired) {
+      const [waiting] = await tx
+        .update(s.waitingListEntries)
+        .set({ removedAt: now, reason: 'Waiting offer expired' })
+        .where(eq(s.waitingListEntries.id, offer.waitingListEntryId))
+        .returning();
+      await tx
+        .update(s.applications)
+        .set({ state: 'withdrawn', decisionReason: 'Waiting offer expired' })
+        .where(eq(s.applications.id, waiting.applicationId));
+      const [team] = await tx
+        .select()
+        .from(s.teams)
+        .where(eq(s.teams.id, waiting.teamId));
+      await tx
+        .insert(s.notifications)
+        .values({
+          userId: team.ownerId,
+          tournamentId: id,
+          gameId: team.gameId,
+          teamId: team.id,
+          type: 'admission.offer_expired',
+          payload: { offerId: offer.id },
+          essential: true,
+          dedupeKey: `offer-expired:${offer.id}`,
+        })
+        .onConflictDoNothing();
+      await tx.insert(s.auditEvents).values({
+        actorKind: 'system',
+        action: 'competition.offer_expired',
+        resourceType: 'tournament',
+        resourceId: id,
+        requestId: randomUUID(),
+        reason: 'Server-time offer deadline elapsed',
+        after: { offerId: offer.id },
+      });
+    }
+  }
+  async expireOffers() {
+    const due = await this.database.db.execute<{ id: string }>(
+      sql`select distinct tournament_id as id from waiting_list_offers where state='pending' and expires_at<=clock_timestamp() limit 100`,
+    );
+    for (const event of due.rows)
+      await this.database.db.transaction(async (tx) => {
+        await tx.execute(STAFF_LOCK);
+        await this.lock(tx, event.id);
+        await this.expire(tx, event.id, await this.clock(tx));
+      });
+  }
+  async admission(
+    a: Principal,
+    i: {
+      id: string;
+      applicationId?: string;
+      action: string;
+      reason: string;
+      offerId?: string;
+    },
+  ) {
+    const reason = this.reason(i.reason);
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      const e = await this.lock(tx, i.id),
+        now = await this.clock(tx);
+      await this.expire(tx, e.id, now);
+      if (
+        !['registration_open', 'registration_closed'].includes(e.state) ||
+        now >= e.participantLockAt ||
+        now >= e.startsAt
+      )
+        throw new ConflictException('Admissions are locked');
+      const playerAction = [
+        'withdraw',
+        'offer_accept',
+        'offer_decline',
+      ].includes(i.action);
+      if (!playerAction)
+        await this.access.resource(
+          a,
+          'tournament:manage',
+          { type: 'tournament', id: e.id },
+          tx,
+        );
+      let offer: typeof s.waitingListOffers.$inferSelect | undefined;
+      let applicationId = i.applicationId;
+      if (i.offerId) {
+        const [o] = await tx
+          .select()
+          .from(s.waitingListOffers)
+          .where(
+            and(
+              eq(s.waitingListOffers.id, i.offerId),
+              eq(s.waitingListOffers.tournamentId, e.id),
+            ),
+          );
+        if (!o || o.state !== 'pending')
+          throw new ConflictException('Offer is no longer available');
+        offer = o;
+        const [w] = await tx
+          .select()
+          .from(s.waitingListEntries)
+          .where(eq(s.waitingListEntries.id, o.waitingListEntryId));
+        applicationId = w.applicationId;
+      }
+      const [app] = await tx
+        .select()
+        .from(s.applications)
+        .where(
+          and(
+            eq(s.applications.id, applicationId!),
+            eq(s.applications.tournamentId, e.id),
+          ),
+        );
+      if (!app) throw new NotFoundException('Application not found');
+      if (playerAction)
+        await this.access.resource(
+          a,
+          'team:manage',
+          { type: 'team', id: app.teamId },
+          tx,
+        );
+      if (['withdraw', 'reject', 'revoke'].includes(i.action)) {
+        if (i.action === 'revoke' && app.state !== 'accepted')
+          throw new ConflictException('Entry is not accepted');
+        if (i.action === 'reject' && app.state === 'accepted')
+          throw new ConflictException('Use acceptance revocation');
+        await tx
+          .update(s.entries)
+          .set({ releasedAt: now, releaseReason: reason })
+          .where(
+            and(
+              eq(s.entries.applicationId, app.id),
+              isNull(s.entries.releasedAt),
+            ),
+          );
+        await tx
+          .update(s.applications)
+          .set({
+            state: i.action === 'withdraw' ? 'withdrawn' : 'rejected',
+            reviewedBy: a.userId,
+            reviewedAt: now,
+            decisionReason: reason,
+            version: app.version + 1,
+          })
+          .where(eq(s.applications.id, app.id));
+        await tx
+          .update(s.waitingListEntries)
+          .set({ removedAt: now, reason })
+          .where(eq(s.waitingListEntries.applicationId, app.id));
+        await tx.execute(
+          sql`update waiting_list_offers set state='revoked',responded_at=${now.toISOString()}::timestamptz where tournament_id=${e.id} and state='pending' and waiting_list_entry_id in (select id from waiting_list_entries where application_id=${app.id})`,
+        );
+      } else if (i.action === 'offer_decline') {
+        if (!offer) throw new BadRequestException('Choose an offer');
+        await tx
+          .update(s.waitingListOffers)
+          .set({ state: 'declined', respondedAt: now })
+          .where(eq(s.waitingListOffers.id, offer.id));
+        await tx
+          .update(s.waitingListEntries)
+          .set({ removedAt: now, reason })
+          .where(eq(s.waitingListEntries.id, offer.waitingListEntryId));
+        await tx
+          .update(s.applications)
+          .set({ state: 'withdrawn', decisionReason: reason })
+          .where(eq(s.applications.id, app.id));
+      } else if (i.action === 'waitlist') {
+        const r = await this.rule(tx, e.id);
+        if (
+          !r.rules.waitingList ||
+          !['submitted', 'under_review'].includes(app.state)
+        )
+          throw new ConflictException('Cannot waitlist this application');
+        const position = Number(
+          (
+            await tx.execute<{ n: string }>(
+              sql`select coalesce(max(position),0)+1 as n from waiting_list_entries where tournament_id=${e.id}`,
+            )
+          ).rows[0].n,
+        );
+        await tx.insert(s.waitingListEntries).values({
+          applicationId: app.id,
+          tournamentId: e.id,
+          gameId: e.gameId,
+          teamId: app.teamId,
+          position,
+        });
+        await tx
+          .update(s.applications)
+          .set({
+            state: 'waitlisted',
+            reviewedBy: a.userId,
+            reviewedAt: now,
+            decisionReason: reason,
+          })
+          .where(eq(s.applications.id, app.id));
+      } else if (['accept', 'offer', 'offer_accept'].includes(i.action)) {
+        if (!['submitted', 'under_review', 'waitlisted'].includes(app.state))
+          throw new ConflictException('Application cannot be accepted');
+        if (app.state === 'waitlisted' && i.action === 'accept')
+          throw new ConflictException('Use a recorded waiting-list offer');
+        const record = await tx
+          .select()
+          .from(s.auditEvents)
+          .where(
+            and(
+              eq(s.auditEvents.resourceId, e.id),
+              eq(s.auditEvents.action, 'competition.applied'),
+              sql`${s.auditEvents.after}->>'applicationId'=${app.id}`,
+            ),
+          )
+          .limit(1);
+        const ids = record[0]?.after?.rosterUserIds as string[] | undefined;
+        if (!ids)
+          throw new ConflictException('Application has no roster evidence');
+        const decision = await this.eligibility.checkpointInTransaction(tx, {
+          teamId: app.teamId,
+          tournamentId: e.id,
+          ruleVersionId: app.ruleVersionId,
+          checkpoint: 'approval',
+          rosterUserIds: ids,
+        });
+        if (!decision.allowed) return { blocked: true, decision };
+        const occupied = Number(
+          (
+            await tx.execute<{ n: string }>(
+              sql`select (select count(*) from entries where tournament_id=${e.id} and released_at is null)+(select count(*) from waiting_list_offers where tournament_id=${e.id} and state='pending' and id<>${offer?.id ?? '00000000-0000-0000-0000-000000000000'}::uuid) as n`,
+            )
+          ).rows[0].n,
+        );
+        if (occupied >= e.capacity)
+          throw new ConflictException('No participant slots available');
+        if (i.action === 'offer') {
+          const [first] = await tx
+            .select()
+            .from(s.waitingListEntries)
+            .where(
+              and(
+                eq(s.waitingListEntries.tournamentId, e.id),
+                isNull(s.waitingListEntries.removedAt),
+              ),
+            )
+            .orderBy(s.waitingListEntries.position)
+            .limit(1);
+          if (!first || first.applicationId !== app.id)
+            throw new ConflictException(
+              'Offer the earliest waiting team first',
+            );
+          const r = await this.rule(tx, e.id);
+          await tx.insert(s.waitingListOffers).values({
+            waitingListEntryId: first.id,
+            tournamentId: e.id,
+            offeredBy: a.userId,
+            expiresAt: new Date(
+              Math.min(
+                +now + Number(r.rules.offerHours) * 3600000,
+                +e.participantLockAt,
+              ),
+            ),
+          });
+        } else {
+          if (i.action === 'offer_accept' && !offer)
+            throw new BadRequestException('Choose an offer');
+          const [entry] = await tx
+            .insert(s.entries)
+            .values({
+              applicationId: app.id,
+              tournamentId: e.id,
+              teamId: app.teamId,
+              gameId: e.gameId,
+              acceptedBy: offer?.offeredBy ?? a.userId,
+            })
+            .returning();
+          const [roster] = await tx
+            .insert(s.rosterSnapshots)
+            .values({
+              entryId: entry.id,
+              teamId: app.teamId,
+              tournamentId: e.id,
+              ruleVersionId: app.ruleVersionId,
+              revision: 1,
+              createdBy: a.userId,
+              reason,
+            })
+            .returning();
+          const members = await tx
+            .select({
+              member: s.teamMembers,
+              user: s.users,
+              profile: s.playerGameProfiles,
+            })
+            .from(s.teamMembers)
+            .innerJoin(s.users, eq(s.users.id, s.teamMembers.userId))
+            .innerJoin(
+              s.playerGameProfiles,
+              and(
+                eq(s.playerGameProfiles.userId, s.users.id),
+                eq(s.playerGameProfiles.gameId, e.gameId),
+              ),
+            )
+            .where(
+              and(
+                eq(s.teamMembers.teamId, app.teamId),
+                isNull(s.teamMembers.leftAt),
+              ),
+            );
+          await tx.insert(s.rosterPlayers).values(
+            members
+              .filter((m) => ids.includes(m.user.id))
+              .map((m) => ({
+                rosterId: roster.id,
+                teamId: app.teamId,
+                membershipId: m.member.id,
+                userId: m.user.id,
+                displayNameSnapshot: m.user.displayName,
+                handleSnapshot: m.profile.handle,
+              })),
+          );
+          await tx
+            .update(s.applications)
+            .set({
+              state: 'accepted',
+              reviewedBy: offer?.offeredBy ?? a.userId,
+              reviewedAt: now,
+              decisionReason: reason,
+              version: app.version + 1,
+            })
+            .where(eq(s.applications.id, app.id));
+          if (offer)
+            await tx
+              .update(s.waitingListOffers)
+              .set({ state: 'accepted', respondedAt: now })
+              .where(eq(s.waitingListOffers.id, offer.id));
+          await tx
+            .update(s.waitingListEntries)
+            .set({ removedAt: now, reason })
+            .where(eq(s.waitingListEntries.applicationId, app.id));
+        }
+      } else throw new BadRequestException('Unknown admission action');
+      await this.log(tx, a, e.id, i.action, reason, {
+        applicationId: app.id,
+        offerId: offer?.id,
+      });
+      const [team] = await tx
+        .select()
+        .from(s.teams)
+        .where(eq(s.teams.id, app.teamId));
+      await tx.insert(s.notifications).values({
+        userId: team.ownerId,
+        gameId: e.gameId,
+        tournamentId: e.id,
+        teamId: team.id,
+        type: `admission.${i.action}`,
+        payload: { applicationId: app.id, reason },
+        essential: true,
+        dedupeKey: randomUUID(),
+      });
+      return { message: 'Admission decision recorded.' };
+    });
+  }
+}

@@ -25,7 +25,8 @@ import {
   authSessionChallenges,
   authSessions,
   auditEvents,
-  permissionGrants,
+  privilegedRecoveries,
+  staffPasskeyCounters,
   users,
   walletAccounts,
   wallets,
@@ -226,24 +227,127 @@ export class AuthService {
       );
       if (challenge.purpose === 'recovery') {
         const privileged = await tx
-          .select({ id: permissionGrants.id })
+          .select({
+            userId: authIdentities.userId,
+            identityId: authIdentities.id,
+          })
           .from(authIdentities)
-          .innerJoin(
-            permissionGrants,
-            eq(permissionGrants.userId, authIdentities.userId),
-          )
           .where(
             and(
               eq(authIdentities.turnkeyOrganisationId, organisationId),
-              isNull(permissionGrants.revokedAt),
-              sql`(${permissionGrants.platformScope} or ${permissionGrants.tournamentId} is not null or ${permissionGrants.organisationId} is not null)`,
+              isNull(authIdentities.revokedAt),
+              sql`(exists(select 1 from permission_grants p where p.user_id=${authIdentities.userId} and p.revoked_at is null ) or exists(select 1 from match_staff m where m.user_id=${authIdentities.userId} and m.revoked_at is null) or exists(select 1 from staff_passkey_counters c where c.user_id=${authIdentities.userId}) or exists(select 1 from organisations o where o.owner_id=${authIdentities.userId}) or exists(select 1 from tournaments t where t.owner_id=${authIdentities.userId}))`,
             ),
           )
           .limit(1);
-        if (privileged.length)
-          throw new ForbiddenException(
-            'Privileged account recovery requires a staff review with two approvals',
+        if (privileged.length) {
+          const target = privileged[0];
+          // Serialise reviewer revocation against approval consumption.
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext('hiosis:staff-management'))`,
           );
+          await tx
+            .select({ id: users.id })
+            .from(users)
+            .where(eq(users.id, target.userId))
+            .for('update');
+          if (
+            !this.validProof(
+              challenge.publicKey,
+              loginSignature.message,
+              loginSignature.signature,
+            )
+          )
+            throw rejected();
+          const [review] = await tx
+            .select()
+            .from(privilegedRecoveries)
+            .where(
+              and(
+                eq(privilegedRecoveries.userId, target.userId),
+                eq(privilegedRecoveries.identityId, target.identityId),
+                eq(
+                  privilegedRecoveries.publicKeyHash,
+                  hash(challenge.publicKey),
+                ),
+                eq(privilegedRecoveries.state, 'approved'),
+                gt(privilegedRecoveries.expiresAt, new Date()),
+                isNull(privilegedRecoveries.consumedAt),
+              ),
+            )
+            .for('update');
+          let valid = false;
+          if (review) {
+            const approvals = await tx.execute(
+              sql`select distinct a.reviewer_id from recovery_approvals a join users u on u.id=a.reviewer_id where a.recovery_id=${review.id} and a.decision='approve' and u.id<>${target.userId} and u.disabled_at is null and u.anonymised_at is null and exists(select 1 from auth_identities i where i.user_id=u.id and i.revoked_at is null) and exists(select 1 from permission_grants p where p.user_id=u.id and p.platform_scope and p.capability='staff:manage' and p.revoked_at is null) and exists(select 1 from permission_grants p where p.user_id=u.id and p.platform_scope and p.capability='admin:access' and p.revoked_at is null)`,
+            );
+            valid = approvals.rows.length >= 2;
+          }
+          if (!valid) {
+            let [pending] = await tx
+              .select()
+              .from(privilegedRecoveries)
+              .where(and(eq(privilegedRecoveries.challengeId, challenge.id)))
+              .for('update');
+            if (!pending) {
+              const identityRow = (
+                await tx
+                  .select()
+                  .from(authIdentities)
+                  .where(eq(authIdentities.id, target.identityId))
+              )[0];
+              const registry = await this.turnkey.user(
+                organisationId,
+                identityRow.turnkeyUserId,
+              );
+              const approvedCredentials = registry.authenticators
+                .filter(
+                  (a) =>
+                    a.credential.type ===
+                    'CREDENTIAL_TYPE_WEBAUTHN_AUTHENTICATOR',
+                )
+                .map((a) => ({
+                  id: a.credentialId,
+                  publicKeyHash: hash(a.credential.publicKey),
+                }));
+              [pending] = await tx
+                .insert(privilegedRecoveries)
+                .values({
+                  userId: target.userId,
+                  identityId: target.identityId,
+                  publicKeyHash: hash(challenge.publicKey),
+                  approvedCredentials,
+                  challengeId: challenge.id,
+                  expiresAt: new Date(Date.now() + 86400000),
+                })
+                .returning();
+              await this.audit(
+                tx,
+                target.userId,
+                'auth.recovery_review_requested',
+                'Verified email recovery requires two independent staff approvals',
+              );
+            }
+            return {
+              reviewRequired: true as const,
+              recoveryRequestId: pending.id,
+            };
+          }
+          await tx
+            .delete(staffPasskeyCounters)
+            .where(eq(staffPasskeyCounters.userId, target.userId));
+          for (const credential of review.approvedCredentials)
+            await tx.insert(staffPasskeyCounters).values({
+              userId: target.userId,
+              credentialId: credential.id,
+              publicKeyHash: credential.publicKeyHash,
+              counter: 0,
+            });
+          await tx
+            .update(privilegedRecoveries)
+            .set({ state: 'consumed', consumedAt: new Date() })
+            .where(eq(privilegedRecoveries.id, review.id));
+        }
       }
       const { session } = await this.turnkey.login(
         organisationId,
@@ -334,6 +438,7 @@ export class AuthService {
       return { ...issued, providerSession: session };
     });
     // Wallet reads failing must not lose a successfully established account/session.
+    if ('reviewRequired' in result) return result;
     await this.reconcileWallet(result.userId).catch(() => undefined);
     return result;
   }

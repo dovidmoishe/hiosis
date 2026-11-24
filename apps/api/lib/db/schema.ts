@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  bigint,
   check,
   foreignKey,
   index,
@@ -197,11 +198,45 @@ export const authSessions = pgTable(
     tokenHash: text('token_hash').notNull().unique(),
     providerSessionHash: text('provider_session_hash').notNull().unique(),
     publicKey: text('public_key').notNull(),
+    staffVerifiedUntil: at('staff_verified_until'),
     expiresAt: at('expires_at').notNull(),
     revokedAt: at('revoked_at'),
     createdAt: created(),
   },
   (t) => [index('auth_session_user_idx').on(t.userId)],
+);
+
+// Staff proof is session-bound; Turnkey remains the credential registry.
+export const staffAuthChallenges = pgTable(
+  'staff_auth_challenges',
+  {
+    id: id(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => authSessions.id),
+    challenge: text('challenge').notNull().unique(),
+    expiresAt: at('expires_at').notNull(),
+    usedAt: at('used_at'),
+    createdAt: created(),
+  },
+  (t) => [index('staff_challenge_session_idx').on(t.sessionId)],
+);
+
+export const staffPasskeyCounters = pgTable(
+  'staff_passkey_counters',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    credentialId: text('credential_id').notNull(),
+    publicKeyHash: text('public_key_hash').notNull(),
+    counter: bigint('counter', { mode: 'number' }).notNull(),
+  },
+  (t) => [
+    unique('staff_counter_credential_uq').on(t.userId, t.credentialId),
+    check('staff_counter_ck', sql`${t.counter} >= 0`),
+  ],
 );
 
 export const authChallenges = pgTable(
@@ -264,6 +299,7 @@ export const games = pgTable(
       .notNull()
       .default(1),
     policy: document('policy'),
+    publishedAt: at('published_at'),
     archivedAt: at('archived_at'),
     createdAt: created(),
     version: version(),
@@ -276,6 +312,10 @@ export const games = pgTable(
     check(
       'game_capacity_ck',
       sql`${t.activeTeamCapacity} is null or ${t.activeTeamCapacity} > 0`,
+    ),
+    check(
+      'game_publication_ck',
+      sql`${t.publishedAt} is null or coalesce((${t.policy}->>'catalogueVersion' = '1' and jsonb_typeof(${t.policy}->'formats') = 'array' and jsonb_array_length(${t.policy}->'formats') > 0 and ${t.policy}->'formats' <@ '["single_elimination","placement_heats"]'::jsonb and (${t.policy}->>'substitutes')::integer = ${t.rosterMax}-${t.lineupSize} and ${t.lineupSize} <= ${t.rosterMin} and ${t.requiredActiveMembers} >= ${t.lineupSize}),false)`,
     ),
     check(
       'game_membership_limit_ck',
@@ -1955,5 +1995,152 @@ export const retentionPolicies = pgTable(
       sql`${t.retainDays} is null or ${t.retainDays} > 0`,
     ),
     check('retention_revision_ck', sql`${t.revision} > 0`),
+  ],
+);
+
+// Verified-contact recovery reviews; never store OTPs or signing material.
+export const privilegedRecoveries = pgTable(
+  'privileged_recoveries',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    identityId: uuid('identity_id')
+      .notNull()
+      .references(() => authIdentities.id),
+    publicKeyHash: text('public_key_hash').notNull(),
+    approvedCredentials: jsonb('approved_credentials')
+      .$type<{ id: string; publicKeyHash: string }[]>()
+      .notNull(),
+    challengeId: uuid('challenge_id')
+      .notNull()
+      .unique()
+      .references(() => authChallenges.id),
+    state: text('state').notNull().default('pending'),
+    createdAt: created(),
+    expiresAt: at('expires_at').notNull(),
+    consumedAt: at('consumed_at'),
+  },
+  (t) => [
+    check(
+      'privileged_recovery_state_ck',
+      sql`${t.state} in ('pending','approved','rejected','consumed')`,
+    ),
+  ],
+);
+export const recoveryApprovals = pgTable(
+  'recovery_approvals',
+  {
+    id: id(),
+    recoveryId: uuid('recovery_id')
+      .notNull()
+      .references(() => privilegedRecoveries.id),
+    reviewerId: uuid('reviewer_id')
+      .notNull()
+      .references(() => users.id),
+    decision: text('decision').notNull(),
+    reason: text('reason').notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    unique('recovery_reviewer_uq').on(t.recoveryId, t.reviewerId),
+    check('recovery_decision_ck', sql`${t.decision} in ('approve','reject')`),
+  ],
+);
+
+// Versioned player submissions and staff decisions survive handle changes.
+export const playerProfileEvents = pgTable(
+  'player_profile_events',
+  {
+    id: id(),
+    profileId: uuid('profile_id')
+      .notNull()
+      .references(() => playerGameProfiles.id),
+    actorId: uuid('actor_id')
+      .notNull()
+      .references(() => users.id),
+    action: text('action').notNull(),
+    profileVersion: integer('profile_version').notNull(),
+    handle: text('handle'),
+    reason: text('reason').notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    unique('profile_event_version_uq').on(t.profileId, t.profileVersion),
+    check(
+      'profile_event_action_ck',
+      sql`${t.action} in ('selected','handle_changed','confirmed','rejected')`,
+    ),
+    index('profile_event_recent_idx').on(t.profileId, t.createdAt),
+  ],
+);
+
+export const teamEvents = pgTable(
+  'team_events',
+  {
+    id: id(),
+    teamId: uuid('team_id')
+      .notNull()
+      .references(() => teams.id),
+    actorId: uuid('actor_id')
+      .notNull()
+      .references(() => users.id),
+    type: text('type').notNull(),
+    summary: text('summary').notNull(),
+    details: document('details'),
+    createdAt: created(),
+  },
+  (t) => [index('team_events_recent_idx').on(t.teamId, t.createdAt)],
+);
+
+export const eligibilityCases = pgTable(
+  'eligibility_cases',
+  {
+    id: id(),
+    entryId: uuid('entry_id')
+      .notNull()
+      .references(() => entries.id),
+    evaluationId: uuid('evaluation_id').references(
+      () => eligibilityEvaluations.id,
+    ),
+    checkpoint: text('checkpoint').notNull(),
+    state: text('state').notNull().default('open'),
+    reason: text('reason').notNull(),
+    createdAt: created(),
+    updatedAt: at('updated_at').defaultNow().notNull(),
+    resolvedAt: at('resolved_at'),
+    resolvedBy: uuid('resolved_by').references(() => users.id),
+    resolutionReason: text('resolution_reason'),
+  },
+  (t) => [
+    uniqueIndex('eligibility_case_open_uq')
+      .on(t.entryId, t.checkpoint)
+      .where(sql`${t.state}='open'`),
+    check('eligibility_case_state_ck', sql`${t.state} in ('open','resolved')`),
+    check(
+      'eligibility_case_resolution_ck',
+      sql`(${t.state}='open' and ${t.resolvedAt} is null and ${t.resolvedBy} is null) or (${t.state}='resolved' and ${t.resolvedAt} is not null and ${t.resolvedBy} is not null and ${t.resolutionReason} is not null)`,
+    ),
+  ],
+);
+
+export const teamNameClaims = pgTable(
+  'team_name_claims',
+  {
+    id: id(),
+    gameId: uuid('game_id')
+      .notNull()
+      .references(() => games.id),
+    teamId: uuid('team_id').notNull(),
+    normalisedName: text('normalised_name').notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    unique('team_name_claim_uq').on(t.gameId, t.normalisedName),
+    foreignKey({
+      columns: [t.teamId, t.gameId],
+      foreignColumns: [teams.id, teams.gameId],
+    }),
   ],
 );
