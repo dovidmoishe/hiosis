@@ -1,7 +1,7 @@
 # Hiosis — Product Requirements Document
 
-**Version:** 6.0 — Hiosis brand and gaming interface  
-**Updated:** 2026-11-18  
+**Version:** 6.7 - Public discovery and lasting match pages
+**Updated:** 2026-11-24
 **Product:** Hiosis — competitive platform by Immortalz Gaming  
 **Tagline:** Same games. Bigger possibilities.
 
@@ -73,7 +73,7 @@ Organisers associate tournaments with configurable game/title labels and define 
 
 ### 3.3 Selected technology stack
 
-- **Frontend:** Next.js for player, team owner, organiser, administrator, and public viewer interfaces.
+- **Frontend:** Next.js for player, team owner, organiser, administrator, and public viewer interfaces. Keep one frontend application in `apps/web/`. Public/player routes use a shared platform layout; `/admin` uses its own staff layout, sidebar, navigation, loading/error/access states and backend-authorised data. Route groups preserve public URLs. A separate admin application or deployment is not required.
 - **Interface direction:** a white/silver gaming aesthetic with bold black typography, sharp red accents, angular panels and restrained pixel details, following the supplied Hiosis visual reference. Self-host Barlow Condensed Black for bold display/brand typography and Manrope for navigation, forms, labels and body copy through Next.js local font loading. Use short copy, clear primary actions and generous spacing; use Hiosis product identity with Immortalz Gaming parent attribution. Use a regenerated tactical character based on the supplied flyer in the arena, blended into silver/red panels; replace the shield illustration. Buttons and panels should use consistent angular gaming styling, readable labels and visible keyboard focus. Use Hugeicons for all interface icons, including arrows, navigation, empty states, disclosures and account actions, through a shared component. Keep authentication in one focused form; avoid repeated slogans and numbered explanatory panels. Put secondary wallet/security/account details behind keyboard-accessible expandable controls while keeping important status, errors and actions visible.
 - **Workspace:** one root pnpm workspace with the frontend in `apps/web/` and NestJS backend in `apps/api/`. Backend `lib/` remains directly inside its app directory, beside `src/`.
 - **Backend:** NestJS for application APIs, business rules, resource-scoped authorisation, and competition operations.
@@ -148,6 +148,11 @@ Roles may overlap for one account, but every permission must be scoped to its ap
 
 Competition policies must address conflicts of interest, including staff participating in a match they would otherwise audit or finalise. An independent authorised reviewer must be assignable.
 
+Organisation access follows a pending -> approved -> suspended/restored lifecycle. Platform managers assign an existing verified owner and explicitly authorise each active title. Approved owners manage their organisation name and delegate scoped capabilities; organisation membership alone grants no operational capability. Suspension or title revocation immediately denies publisher competition operations. `/admin/governance` manages organisations, scoped staff, match roles and recovery reviews; `/organiser` presents only the caller's authorised organisations and tournaments.
+
+Resource grants are exact, with no wildcard or scope inheritance. Team owners manage their own team; community creators manage their own event; official tournament ownership supplies no implicit staff authority. Platform staff management can provision resource roles but does not itself permit broadcasting, score entry, result verification or achievement issuance. Match assignments distinguish host, spectator, broadcaster, auditor, verifier and dispute reviewer. Auditors/verifiers/dispute reviewers cannot review their current team or historical match roster. Verification requires a different staff member from the auditor and every recorded score author. These checks must run again at each protected operation, including after roster or grant changes. Later broadcast, result and achievement features must use these boundaries rather than treating role assignment as implementation of those workflows.
+
+
 ## 5. Signup, authentication, and wallets with Turnkey
 
 ### 5.1 Onboarding
@@ -162,7 +167,7 @@ Users must not need to install a separate wallet, manually generate a seed phras
 
 The selected methods are encrypted email OTP and passkeys, with custom Immortalz signup, sign-in, recovery and account components. New users verify their email before a stable application identity and embedded Solana wallet are established. A passkey is explicitly enrolled on the same account. Turnkey SDKs supply cryptography and transport, never the visible authentication interface. Native browser/OS passkey security prompts remain part of WebAuthn.
 
-The implementation uses a non-extractable client session key, server-verified Turnkey tokens and revocable 15-minute application sessions held in HttpOnly cookies. Email recovery preserves the same player/wallet references and revokes prior sessions. Privileged authentication/recovery must meet the stronger staff policies before administrative access is enabled. `docs/AUTHENTICATION.md` records the SDK contracts, provider policy setup, provisioning reconciliation and verification boundary. The user will supply development Turnkey credentials later; local fixture checks do not establish live provider readiness.
+The implementation uses a non-extractable client session key, server-verified Turnkey tokens and revocable 15-minute application sessions held in HttpOnly cookies. Privileged operations additionally require a user-verified, session-bound passkey proof, valid for at most five minutes. Staff provisioning snapshots the trusted registered credential IDs/key hashes; email-only access and newly enrolled provider passkeys cannot silently replace privileged credential trust. Privileged recovery creates a 24-hour review bound to the recovering browser key and an immutable credential snapshot, returns no session while held, requires two distinct current platform managers to independently verify identity, and consumes approval once. A rejected/expired review or a revoked reviewer cannot authorise recovery. After the original OTP expires, approval can be consumed using a fresh verified email code from the same browser key. Provider policies, actual key representation and these flows still require the deferred live Turnkey rehearsal. Email recovery preserves the same player/wallet references and revokes prior sessions. Privileged authentication/recovery must meet the stronger staff policies before administrative access is enabled. `docs/AUTHENTICATION.md` records the SDK contracts, provider policy setup, provisioning reconciliation and verification boundary. The user will supply development Turnkey credentials later; local fixture checks do not establish live provider readiness.
 
 ### 5.2 Required safeguards and failure behaviour
 
@@ -190,6 +195,13 @@ Each player's game profile must include:
 
 Progress in one configured game category must not automatically satisfy another category's requirements. Match history, activity, and achievements come from Immortalz tournament records and staff-verified results. Staff confirmation, where required, is an internal review; no external identity, rank, or statistics lookup is part of this build.
 
+Catalogue records start as drafts and become selectable only after explicit publication. Publication accepts the launch formats `single_elimination` and `placement_heats`, validates whole-number roster/lineup/active-member defaults, and requires maximum roster to equal lineup size plus substitute allowance. Configuration supports rosters of 1-100 and optional active registry capacity of 1-100,000 teams. These catalogue defaults do not rewrite existing tournament rule or locked-roster versions. Archival removes a title from new selection and review while preserving its IDs, existing profiles and competitive history. Announced/live tournaments block archival until completed or cancelled, preserving their staff operations.
+
+Title management requires explicit platform `titles:manage` and platform access, with a recent trusted passkey proof. Manual handle review requires explicit platform `profiles:confirm`, or approved organisation ownership/scoped `profiles:confirm` for an authorised title. Staff cannot confirm their own handle. Every handle change clears the current confirmation, creates a versioned event and requires a new review. Staff confirm or request a correction with a reason against the exact submitted version; concurrent or stale edits/reviews must not confirm a different handle. A rejected handle can be resubmitted, including after correction/review of the same text. Staff decisions and prior handles remain in the player's private history.
+
+Player profile context is private to its signed-in owner. Show title-specific current/past membership, locked-roster tournament entries, actual match-lineup participation with verified results, published final placements, attributable achievements/issuers, applicable active suspensions and recorded eligibility checks. New teammates do not inherit earlier player participation or awards through their present membership. Team activity is limited to the player's membership dates; private operational notes, audit media, scoring drafts and issuer secrets are excluded. Category labels preserve official/community/publisher distinctions. Profile preparation shows account/handle/confirmation completion and measured verified matches; full policy evaluation and tournament operation producers are delivered in their later phases. All history comes from platform records, with pagination, rather than external game services.
+
+
 ## 7. Teams, membership, and identity
 
 ### 7.1 Creation and discovery
@@ -210,6 +222,10 @@ Progress in one configured game category must not automatically satisfy another 
 - The agreed launch policy allows one active team membership per player within the same game/title; different titles remain independent.
 - Competition registrations must preserve the applicable roster snapshot and substitution/lock rules.
 - Ownership transfer, owner departure, substitutions, and roster changes during an accepted registration must have controlled rules.
+
+Invitation offers expire after 168 hours by default, configurable per title from 1 to 720 hours. Ownership offers expire after 24 hours by default, configurable from 1 to 168 hours. These are operational starting settings. Ownership acceptance requires a current team member and a recent sign-in or trusted staff proof; a proposal alone does not transfer control. Owners must transfer before leaving.
+
+Team names are trimmed, whitespace-collapsed and compared case-insensitively within a title. Prior names remain reserved to their stable team identity after renaming. Membership departures are dated records, not deletions. A published draw or locked accepted roster prevents ordinary roster edits; a permitted emergency substitution requires scoped staff approval, a fresh eligibility check and a new roster revision. Played lineups remain unchanged.
 
 ### 7.3 Permanent team history
 
@@ -258,6 +274,12 @@ Eligibility must be measurable and must not depend on gambling, staking, or paym
 Check eligibility at application and approval. Recheck at roster lock or competition start according to published rules. Define what happens if an accepted team subsequently loses eligibility; do not silently remove it without a recorded decision and notification.
 
 The competition must preserve which version of the eligibility policy was applied. Changing a game's defaults must not silently rewrite the rules for an existing tournament.
+
+Published eligibility policies are immutable revisions with explicit preparation or championship modes. Preparation policies cannot demand previous account age, matches, activity points or qualifier outcomes. They may require profile completion and manual handle review. Championship policies can require verified activity within selected official/community/publisher categories. Participation points are the count of actual verified played matches multiplied by the policy's points-per-match setting; score/placement points and roster edits do not create activity credit. Active-member requirements use a configurable recent-match window for championship policies; preparation counts eligible current members.
+
+Player results use recorded match lineups. Qualifier evidence uses verified participation or published qualification standings backed by verified results. A new member does not inherit another player's qualification. Requirements reject unsupported imported rank, payment or staking fields. The dashboard may preview prior preparation policies, while operational checkpoints always use the rule/policy frozen for the application or entry; new applications use the latest published competition rules.
+
+Loss of readiness on an accepted entry creates a recorded review case and blocks permission to progress without silently releasing its slot. Restoring requirements does not silently close the case: scoped staff must recheck and record a resolution, or the entry must first be explicitly released through admissions. Profile/membership changes expire prior evaluations. Durable activity-change hooks recheck affected entries idempotently when verified facts change. Tournament admission, draw/start and result workflows in subsequent phases must invoke these transaction guards and hooks; standalone preflight checks do not themselves admit teams, lock draws or start matches.
 
 ## 10. Tournament ownership and creation
 
@@ -560,7 +582,13 @@ Manage organisation profile/staff and authorised game tournaments through restri
 
 ### 21.6 Immortalz administration
 
+The administration workspace lives at `/admin` inside the same Next.js application, with a distinct control-room interface. Signed-out users see a staff sign-in state; authenticated users without an explicit platform administration grant see an access-denied state. Every protected admin read/action is checked by NestJS, including direct page/API access. Resource-scoped organiser grants never imply platform administration. Separate capabilities govern staff visibility, audit visibility, score editing, broadcasting and verification.
+
+Staff verify a registered Turnkey passkey before privileged access. A one-use, session-bound WebAuthn challenge must check the exact canonical origin, RP ID, signature, user presence/verification and credential counter. The resulting staff verification lasts at most five minutes and never outlives the underlying application session. Revoked grants, revoked/expired sessions and disabled accounts lose access. Administrative access does not expose provider credentials or confer wallet signing rights.
+
 Manage platform games, users, teams, capacities, inactivity, suspensions, eligibility policies, official seasons, organisations, permission grants, tournament oversight, stream takedown, disputes, audit history, and achievement/publication monitoring.
+
+Platform staff management requires explicit platform `staff:manage` authority and recent passkey verification. Grant recipients must be active verified accounts with registered passkeys; every change requires a reason and an atomic audit record. Managers cannot grant themselves authority. Serialised grant/revoke transactions must preserve at least one active linked administrator holding both platform access and staff management. Initial administration is provisioned through a controlled, audited, single-use operator command against an existing account; signup never grants staff access automatically.
 
 ## 22. Notifications
 
@@ -720,3 +748,13 @@ The user subsequently accepted the 24-hour waiting-list offer, 10-minute no-show
 **Application foundation:** the root README defines local setup, API conventions, private storage, audit/idempotency/jobs, verification and CI. Phase 3 provides public/access-required interface layouts and infrastructure; Turnkey identity and real protected account workflows remain Phase 4. Local/test storage is private filesystem storage; production storage uses a non-public S3 bucket with public access blocked. A verified server principal is required for media and operations endpoints; no public role selector or development identity bypass is permitted.
 
 **Phase 4 implementation:** Immortalz-owned auth and account components use headless Turnkey SDKs, NestJS identity/session verification, durable provisioning reconciliation and Solana wallet references. Local database and browser fixtures exercise the integration boundaries; actual email/passkey/wallet acceptance remains open until the user supplies development credentials and completes the real-provider rehearsal.
+
+**Phase 7/8 implementation:** `docs/TEAMS_ELIGIBILITY.md` documents team membership, historical names, capacity transactions, immutable readiness policies, scoped cases and the integration contract for later competition phases. Local implementation and verification do not close deferred Turnkey or real observation rehearsals.
+
+**Phase 9/10 delivery in progress:** `docs/COMPETITIONS_ADMISSIONS.md` records the current tournament configuration/admission implementation and remaining lifecycle, organisation and operational verification gates. Application submission remains separate from admission; outstanding waiting offers reserve capacity until resolved.
+
+**Phase 11/12 implementation:** `docs/MATCH_OPERATIONS.md` records draw planning/revisions, stable match creation, schedule conflicts, encrypted room distribution and guarded attendance/start/end/review workflows. Verified qualification/result production and live broadcast remain separate later-phase responsibilities.
+
+**Phase 15/16 implementation in progress:** `docs/REVIEWS_BROADCAST.md` documents scoped appeals, reasoned review holds/rulings, correction drafts and safe pre-start draw replacement; LiveKit screen capture, scoped publish/read-only playback, signed webhooks and durable shutdown are implemented for local verification. P13/P14 result production and deterministic standings/progression remain undelivered, so official correction publication/rebuild is unavailable. LiveKit credentials, actual external observation/capture/audio, provider revocation and two-match/100-viewer capacity acceptance remain open gates. Synthetic historical results, browser MediaStreams and SDK network fixtures do not satisfy those gates. No phase completion, deployment or automatic game-result retrieval is implied.
+
+**Phase 17 public implementation:** `docs/PUBLIC_COMPETITIONS.md` documents `/tournaments`, public tournament detail, canonical `/matches/:id` and preserved `/broadcast/watch/:id` pages. Explicit public API projections replace full-row legacy public responses; only current verified result/progression and published valid-standing sources appear. Historical cancelled/archived records remain available, live authority is checked separately, and private recording references never become replay links. Anonymous browser/API verification uses explicit historical result/stream fixtures; P14 producer and P16 real-provider/observation/capacity gates remain required before operational phase completion.

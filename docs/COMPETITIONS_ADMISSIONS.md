@@ -1,0 +1,17 @@
+# Tournament and admission implementation
+
+The Next `/competitions` workspace calls Nest `/competitions` through the restricted cookie gateway. There is no game integration. Existing schema tables are used; no migration is required for this increment.
+
+Verified users with complete profiles can create community drafts. Official creation requires current platform admin/staff-management grants and fresh passkey proof. Publisher creation checks approved organisation authority and title authorisation. Publication currently requires platform moderation for every category. Draft revisions preserve earlier rules; published format/roster/eligibility configuration is frozen. A separate adjustment action handles capacity and closing deadlines with audit and affected-team notification records. Official seasons have separate stable IDs and independent tournament tables.
+
+Team managers submit explicit current-member rosters during the half-open server-time window. An audited platform override can admit a late application before participant lock. Submission is a pending application, not an accepted slot. The original roster selection is preserved in the atomic application audit event. Approval rechecks the frozen eligibility policy and copies current, validated membership identities into a competition roster snapshot.
+
+Competition mutations serialise through the governance lock, then title and tournament resources. Accepted entries and outstanding offers are counted together when allocating a place, so competing approvals/promotions cannot overbook. Waiting entries alone do not reserve places. An organiser first approves a waiting offer, then the team explicitly accepts it before expiry and passes another readiness check. FIFO offers require the earliest unresolved waiting entry; staff must resolve an ineligible earlier team with a recorded decision before offering the next. The worker sweeps expired offers every 30 seconds, preserving their state and writing audit/notification records; expiry does not silently approve the next team.
+
+Close applications before locking participants. Resolve pending/waitlisted applications and readiness cases first. Every accepted roster is rechecked before any roster lock is applied. Withdrawals/revocations before lock release places with a reason; ordinary post-lock changes are rejected. Later competition phases own played-match withdrawal rulings, draw/schedule/start/completion integration, result verification and notification transport.
+
+Current verification includes real Nest/PostgreSQL HTTP tests for moderated draft publication, authority/category/policy boundaries, duplicate applications, simultaneous final-capacity approvals, withdrawal/replacement offers and accepted-roster locks. Live Turnkey acceptance remains deferred.
+
+Remaining phase work is tracked explicitly on the local board: comprehensive publisher/official-season and moderation workflows, full rule/lifecycle interfaces, expiry/deadline race coverage, post-start withdrawal rulings and broader operational rehearsal. These phases are in progress; this document does not claim their exit gates are closed.
+
+The production browser rehearsal now passes for draft creation, moderated publication, opening, captain roster submission and manual approval at four viewport widths. Initial sessions are synthetic; it uses real Next/Nest/PostgreSQL endpoints thereafter and drops only its generated test database. Run `pnpm smoke:competitions`.

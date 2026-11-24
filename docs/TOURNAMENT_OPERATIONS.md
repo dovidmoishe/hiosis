@@ -102,3 +102,7 @@ Primary documentation checked on 2026-11-16:
 - [LiveKit quotas](https://docs.livekit.io/deploy/admin/quotas-and-limits/): verify actual project limits before sizing.
 - [Resend idempotency](https://resend.com/changelog/idempotency-keys): provider deduplication complements internal delivery tracking.
 - [Solana clusters](https://solana.com/docs/references/clusters): development and production network distinction; production RPC sizing remains a later decision.
+
+## 9. Team and eligibility operating settings
+
+The local P07/P08 implementation uses configurable title defaults of 168 hours for invitations and 24 hours for ownership offers. Ownership acceptance requires a recent sign-in/current trusted proof. Historical names stay reserved to the stable team ID. Preparation policies admit eligible newcomers without prior-age/match/points/qualifier requirements; championship activity uses verified platform lineups and selected organiser categories. Accepted-entry readiness failures create explicit holds and retain the slot until a recorded resolution/release. Staff procedures and later-phase checkpoint/result integration contracts are documented in `docs/TEAMS_ELIGIBILITY.md`. These local defaults and tests do not close the external observation rehearsal or deferred live Turnkey gate.
