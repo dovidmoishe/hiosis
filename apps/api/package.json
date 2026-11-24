@@ -30,13 +30,15 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "dev": "nest start --watch",
-    "test:server": "node --require ts-node/register --test test/server.integration.test.ts test/auth.integration.test.ts"
+    "test:server": "node --require ts-node/register --test test/server.integration.test.ts test/auth.integration.test.ts",
+    "admin:bootstrap": "tsx lib/admin-bootstrap.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.0.0",
     "@nestjs/common": "^11.0.1",
     "@nestjs/core": "^11.0.1",
     "@nestjs/platform-express": "^11.0.1",
+    "@simplewebauthn/server": "14.1.0",
     "@turnkey/crypto": "2.13.4",
     "@turnkey/sdk-server": "8.9.1",
     "class-transformer": "^0.5.1",
@@ -44,6 +46,7 @@
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
     "express": "^5.2.1",
+    "livekit-server-sdk": "^2.20.1",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
