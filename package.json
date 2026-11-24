@@ -20,7 +20,14 @@
     "db:local": "node scripts/local-postgres.mjs",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm test:db && pnpm build",
     "smoke": "node scripts/smoke.mjs",
-    "smoke:auth": "node scripts/auth-smoke.mjs"
+    "smoke:auth": "node scripts/auth-smoke.mjs",
+    "smoke:admin": "node scripts/admin-smoke.mjs",
+    "smoke:catalogue": "node scripts/catalogue-smoke.mjs",
+    "smoke:teams": "node scripts/teams-smoke.mjs",
+    "smoke:competitions": "node scripts/competitions-smoke.mjs",
+    "smoke:operations": "node scripts/operations-smoke.mjs",
+    "smoke:reviews": "node scripts/reviews-broadcast-smoke.mjs",
+    "smoke:public": "node scripts/public-watch-smoke.mjs"
   },
   "devDependencies": {
     "embedded-postgres": "^18.4.0-beta.17",

@@ -40,3 +40,10 @@ jobs:
       - run: pnpm exec playwright-core install --with-deps chromium
       - run: pnpm smoke
       - run: pnpm smoke:auth
+      - run: pnpm smoke:admin
+      - run: pnpm smoke:catalogue
+      - run: pnpm smoke:teams
+      - run: pnpm smoke:competitions
+      - run: pnpm smoke:operations
+      - run: pnpm smoke:reviews
+      - run: pnpm smoke:public

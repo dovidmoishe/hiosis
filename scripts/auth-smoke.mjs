@@ -14,6 +14,7 @@ const webDir = fileURLToPath(new URL('../apps/web/', import.meta.url));
 const requireWeb = createRequire(new URL('../apps/web/package.json', import.meta.url));
 const origin = 'http://127.0.0.1:3200';
 const token = 't'.repeat(43);
+let reviewRequired = false;
 let enabled = false;
 let signedOut = false;
 let profileName = 'Immortalz player';
@@ -23,7 +24,7 @@ const fixture = createServer(async (req, res) => {
   const reply = (body, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
   if (path === 'config') return reply({ enabled, rpId: '127.0.0.1', network: 'devnet', sessionSeconds: 900 });
   if (path === 'otp/start') return reply({ challengeId: '00000000-0000-4000-8000-000000000001', otpEncryptionTargetBundle: 'fixture-target-only', expiresAt: new Date(Date.now() + 300_000).toISOString() });
-  if (path === 'otp/finish') { signedOut = false; return reply({ token, expiresAt: new Date(Date.now() + 900_000).toISOString(), providerSession: 'fixture-provider-jwt' }); }
+  if (path === 'otp/finish') { if(reviewRequired)return reply({reviewRequired:true,recoveryRequestId:'00000000-0000-4000-8000-000000000099'}); signedOut = false; return reply({ token, expiresAt: new Date(Date.now() + 900_000).toISOString(), providerSession: 'fixture-provider-jwt' }); }
   if (req.headers.authorization !== `Bearer ${token}` || signedOut) return reply({ error: { message: 'Sign in to continue' } }, 401);
   if (path === 'me') return reply({
     user: { id: '00000000-0000-4000-8000-000000000002', displayName: profileName, email: 'player@example.com', emailVerified: true, profileComplete: profileName !== 'Immortalz player' },
@@ -71,6 +72,9 @@ try {
   await mkdir(`${root}.local/verification`, { recursive: true });
   await page.screenshot({ path: `${root}.local/verification/auth-mobile.png`, fullPage: true });
   // Exercise the actual BFF's response/cookie boundary against the isolated upstream fixture.
+  reviewRequired=true;
+  const held=await context.request.post(`${origin}/api/auth/otp/finish`,{headers:{Origin:origin},data:{fixture:'held-recovery'}});assert.equal(held.status(),200);assert.equal((await held.json()).reviewRequired,true);assert.ok(!(await context.cookies()).some(c=>c.name==='immortalz_session'));
+  reviewRequired=false;
   const finish = await context.request.post(`${origin}/api/auth/otp/finish`, { headers: { Origin: origin }, data: { fixture: 'browser-contract' } });
   assert.equal(finish.status(), 200); assert.ok(!JSON.stringify(await finish.json()).includes(token));
   const cookie = (await context.cookies()).find(c => c.name === 'immortalz_session');

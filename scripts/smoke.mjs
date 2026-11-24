@@ -17,7 +17,8 @@ function run(file,args,cwd,env){
   children.push(child);return child;
 }
 async function wait(url){
-  for(let n=0;n<100;n++){
+  const deadline=Date.now()+180_000;
+  while(Date.now()<deadline){
     try{if((await fetch(url,{signal:AbortSignal.timeout(2000)})).ok)return;}catch{}
     if(children.some(child=>child.exitCode!==null))throw new Error('A verification server exited');
     await new Promise(resolve=>setTimeout(resolve,300));
