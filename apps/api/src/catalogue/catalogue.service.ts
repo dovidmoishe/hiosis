@@ -107,6 +107,8 @@ export class CatalogueService {
       lineupSize: t.lineupSize,
       requiredActiveMembers: t.requiredActiveMembers,
       activeTeamCapacity: t.activeTeamCapacity,
+      inactiveDays: Number(t.policy.inactiveDays ?? 60),
+      warningDays: Number(t.policy.warningDays ?? 14),
       inviteHours:
         typeof t.policy.inviteHours === 'number' ? t.policy.inviteHours : 168,
       transferHours:
@@ -653,7 +655,7 @@ export class CatalogueService {
         sql`select e.id,e.action,e.handle,e.reason,e.profile_version as version,e.created_at as "createdAt" from player_profile_events e where e.profile_id=${profile.id} order by e.profile_version desc limit 21 offset ${offset}`,
       ),
       run(
-        sql`select (select count(distinct r.match_id)::int from result_revisions r join tournaments t on t.id=r.tournament_id join matches m on m.id=r.match_id join match_participants p on p.match_id=r.match_id join result_scores sc on sc.result_revision_id=r.id and sc.participant_id=p.id where sc.outcome in ('win','loss','draw','placed') and t.game_id=${g} and r.state='verified' and m.state<>'cancelled' and exists(select 1 from match_lineups l join roster_players rp on rp.id=l.roster_player_id where l.participant_id=p.id and rp.user_id=${u})) as "verifiedMatches",(select count(*)::int from team_members m where m.game_id=${g} and m.user_id=${u} and m.left_at is null) as "activeTeams",(select profile_completed_at is not null from users where id=${u}) as "profileComplete",(select action from player_profile_events where profile_id=${profile.id} order by profile_version desc limit 1) as "lastAction"`,
+        sql`select (select count(distinct r.match_id)::int from result_revisions r join tournaments t on t.id=r.tournament_id join matches m on m.id=r.match_id join match_participants p on p.match_id=r.match_id join result_scores sc on sc.result_revision_id=r.id and sc.participant_id=p.id where sc.outcome in ('win','loss','draw','placed') and t.game_id=${g} and r.state='verified' and m.state<>'cancelled' and m.started_at is not null and exists(select 1 from match_lineups l join roster_players rp on rp.id=l.roster_player_id where l.participant_id=p.id and rp.user_id=${u})) as "verifiedMatches",(select count(*)::int from team_members m join teams tm on tm.id=m.team_id where tm.state in ('active','at_risk') and m.game_id=${g} and m.user_id=${u} and m.left_at is null) as "activeTeams",(select profile_completed_at is not null from users where id=${u}) as "profileComplete",(select action from player_profile_events where profile_id=${profile.id} order by profile_version desc limit 1) as "lastAction"`,
       ),
     ]);
     const collections = {

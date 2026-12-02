@@ -1,3 +1,7 @@
+import { RecordsModule } from './records/records.module';
+import { LifecycleModule } from './lifecycle/lifecycle.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { ResultsModule } from './results/results.module';
 import { PublicModule } from './public/public.module';
 import { BroadcastModule } from './broadcast/broadcast.module';
 import { ReviewsModule } from './reviews/reviews.module';
@@ -27,6 +31,10 @@ import { AdminModule } from './admin/admin.module';
     BroadcastModule,
     PublicModule,
     ReviewsModule,
+    ResultsModule,
+    RecordsModule,
+    LifecycleModule,
+    NotificationsModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],

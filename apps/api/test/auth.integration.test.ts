@@ -1,3 +1,9 @@
+import { StorageService } from '../src/infrastructure/storage.service';
+import { LifecycleService } from '../src/lifecycle/lifecycle.service';
+import {
+  NotificationsService,
+  EmailGateway,
+} from '../src/notifications/notifications.service';
 import { LivekitGateway } from '../src/broadcast/livekit.gateway';
 import { BroadcastService } from '../src/broadcast/broadcast.service';
 import { AccessToken, TokenVerifier } from 'livekit-server-sdk';
@@ -19,7 +25,7 @@ import { UnauthorizedException, type INestApplication } from '@nestjs/common';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { StaffService } from '../src/admin/staff.service';
 import { AdminService } from '../src/admin/admin.service';
 import request from 'supertest';
@@ -60,6 +66,25 @@ class BroadcastFixture extends LivekitGateway {
   }
 }
 const broadcastProvider = new BroadcastFixture();
+class EmailFixture extends EmailGateway {
+  enabled = true;
+  fail = false;
+  sent: string[] = [];
+  override configured() {
+    return this.enabled;
+  }
+  override async send(i: {
+    to: string;
+    key: string;
+    type: string;
+    origin: string;
+  }) {
+    if (this.fail) throw new Error('MAIL_HTTP_503');
+    this.sent.push(i.key);
+    return Promise.resolve(randomUUID());
+  }
+}
+const emailProvider = new EmailFixture();
 // The database, Nest controllers, DTOs, session guards and key-possession proofs
 // are real. Turnkey and LiveKit room-control network calls are replaced here;
 // LiveKit token signing and webhook signature/body-hash verification stay real.
@@ -328,6 +353,8 @@ before(async () => {
   pool = new Pool({ connectionString: process.env.DATABASE_URL });
   await migrate(drizzle(pool), { migrationsFolder });
   const fixture = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(EmailGateway)
+    .useValue(emailProvider)
     .overrideProvider(TurnkeyGateway)
     .useValue(provider)
     .overrideProvider(LivekitGateway)
@@ -2478,6 +2505,14 @@ void test('P06 profiles use verified lineups, locked rosters, title-scoped recor
     rosterId: f.roster.id,
     rosterPlayerId: f.player.id,
   });
+  await database.db
+    .update(schema.matches)
+    .set({
+      state: 'completed',
+      startedAt: new Date(Date.now() - 120000),
+      endedAt: new Date(Date.now() - 60000),
+    })
+    .where(eq(schema.matches.id, f.match.id));
   const [revision] = await database.db
     .insert(schema.resultRevisions)
     .values({
@@ -3334,6 +3369,15 @@ void test('P08 verified activity hooks recheck losses once without manufacturing
     minActivityPoints: 2,
     pointsPerMatch: 2,
   });
+  // Explicit historical played-match fixture; an unplayed bye is not activity.
+  await database.db
+    .update(schema.matches)
+    .set({
+      state: 'completed',
+      startedAt: new Date(Date.now() - 120000),
+      endedAt: new Date(Date.now() - 60000),
+    })
+    .where(eq(schema.matches.id, f.match.id));
   await database.db.insert(schema.matchLineups).values({
     participantId: f.participant.id,
     rosterId: f.roster.id,
@@ -3426,6 +3470,15 @@ void test('P08 qualifiers, category activity and suspensions use scoped verified
   const root = await p08Root();
   const owner = await p07Player();
   const f = await p08Competition(root, owner);
+  // Explicit historical played-match fixture; an unplayed bye is not activity.
+  await database.db
+    .update(schema.matches)
+    .set({
+      state: 'completed',
+      startedAt: new Date(Date.now() - 120000),
+      endedAt: new Date(Date.now() - 60000),
+    })
+    .where(eq(schema.matches.id, f.match.id));
   await database.db.insert(schema.matchLineups).values({
     participantId: f.participant.id,
     rosterId: f.roster.id,
@@ -3642,7 +3695,11 @@ function p09Post(token: string, path: string, body: object) {
     .set('Authorization', `Bearer ${token}`)
     .send(body);
 }
-async function p09Setup() {
+async function p09Setup(
+  format = 'single_elimination',
+  rules: Record<string, unknown> = {},
+  category: 'community' | 'official' = 'community',
+) {
   const root = await p08Root();
   await request(app.getHttpServer())
     .post('/api/v1/auth/profile')
@@ -3665,9 +3722,24 @@ async function p09Setup() {
   ]);
   const teams = [] as { id: string }[];
   for (const p of players) teams.push(await p07Team(p, game.id));
+  const seasonId =
+    category === 'official'
+      ? (
+          (
+            await p09Post(root.token, 'season', {
+              gameId: game.id,
+              name: `Official season ${randomUUID()}`,
+              startsAt: new Date(Date.now() + 7200000).toISOString(),
+              endsAt: new Date(Date.now() + 604800000).toISOString(),
+              reason: 'Create an independent official competitive season',
+            }).expect(200)
+          ).body as { id: string }
+        ).id
+      : undefined;
   const input = {
     gameId: game.id,
-    category: 'community',
+    category,
+    ...(seasonId ? { seasonId } : {}),
     name: 'Admission rehearsal',
     description: 'Audited independent tournament',
     capacity: 2,
@@ -3676,15 +3748,20 @@ async function p09Setup() {
     participantLockAt: new Date(Date.now() + 7200000).toISOString(),
     startsAt: new Date(Date.now() + 10800000).toISOString(),
     policyId: policy.id,
-    format: 'single_elimination',
+    format,
     rosterMin: 1,
     rosterMax: 2,
     lineupSize: 1,
-    rules: {},
+    rules,
     reason: 'Configure a moderated preparation event',
   };
-  const event = (await p09Post(players[0].token, 'save', input).expect(200))
-    .body as { id: string; version: number };
+  const event = (
+    await p09Post(
+      category === 'official' ? root.token : players[0].token,
+      'save',
+      input,
+    ).expect(200)
+  ).body as { id: string; version: number };
   return { root, game, policy, players, teams, input, event };
 }
 void test('P09 drafts require moderation and preserve title/category/policy authority', async () => {
@@ -3958,8 +4035,12 @@ function p11Post(token: string, path: string, body: object) {
     .set('Authorization', `Bearer ${token}`)
     .send(body);
 }
-async function p11Setup() {
-  const f = await p09Setup();
+async function p11Setup(
+  format = 'single_elimination',
+  rules: Record<string, unknown> = {},
+  category: 'community' | 'official' = 'community',
+) {
+  const f = await p09Setup(format, rules, category);
   await p09Post(f.root.token, 'transition', {
     id: f.event.id,
     version: 1,
@@ -5366,4 +5447,1360 @@ void test('P17 standings publish only current verified sources and retain catego
       .expect(200)
   ).body as { standings: null };
   assert.equal(stale.standings, null);
+});
+
+function resultPost(token: string, path: string, body: object) {
+  return request(app.getHttpServer())
+    .post(`/api/v1/results/${path}`)
+    .set('Authorization', `Bearer ${token}`)
+    .send(body);
+}
+void test('P13 reviewed no-shows qualify without manufacturing played activity or wins', async () => {
+  const f = await p11Setup('single_elimination');
+  const verifier = await staffAccount(['admin:access']);
+  await p05Step(verifier);
+  const draw = (
+    await p11Post(f.root.token, 'draft', {
+      tournamentId: f.event.id,
+      method: 'random',
+      order: [],
+      revision: 0,
+      reason: 'Prepare independently reviewed no-show scenario',
+    }).expect(200)
+  ).body as { id: string; revision: number };
+  await p11Post(f.root.token, 'publish', {
+    tournamentId: f.event.id,
+    drawId: draw.id,
+    revision: draw.revision,
+    reason: 'Publish reviewed no-show scenario draw',
+  }).expect(200);
+  // Advance only the fixture clock; all attendance, no-show and result writes use the API.
+  await database.db
+    .update(schema.tournaments)
+    .set({
+      registrationOpensAt: new Date(Date.now() - 14400000),
+      registrationClosesAt: new Date(Date.now() - 10800000),
+      participantLockAt: new Date(Date.now() - 7200000),
+      startsAt: new Date(Date.now() - 3600000),
+    })
+    .where(eq(schema.tournaments.id, f.event.id));
+  const match = (
+    await database.db.execute<{ id: string }>(
+      sql`select m.id from matches m join match_participants p on p.match_id=m.id where m.tournament_id=${f.event.id} group by m.id having count(p.id)=2 limit 1`,
+    )
+  ).rows[0];
+  await database.db.insert(schema.matchStaff).values([
+    {
+      matchId: match.id,
+      userId: f.root.userId,
+      capability: 'host',
+      assignedBy: f.root.userId,
+    },
+    {
+      matchId: match.id,
+      userId: f.root.userId,
+      capability: 'audit',
+      assignedBy: f.root.userId,
+    },
+    {
+      matchId: match.id,
+      userId: verifier.userId,
+      capability: 'verify',
+      assignedBy: f.root.userId,
+    },
+  ]);
+  await p11Post(f.root.token, 'schedule', {
+    matchId: match.id,
+    version: 1,
+    startsAt: new Date(Date.now() - 3600000).toISOString(),
+    durationMinutes: 1,
+    preparationMinutes: 0,
+    resource: '',
+    reason: 'Schedule an elapsed no-show attendance window',
+  }).expect(200);
+  const participants = await database.db
+    .select()
+    .from(schema.matchParticipants)
+    .where(eq(schema.matchParticipants.matchId, match.id))
+    .orderBy(schema.matchParticipants.position);
+  await p11Post(f.root.token, 'command', {
+    matchId: match.id,
+    version: 2,
+    action: 'attendance',
+    participantId: participants[1].id,
+    attendance: 'absent',
+    reason: 'Host confirms the opponent did not attend',
+  }).expect(200);
+  await p11Post(f.root.token, 'command', {
+    matchId: match.id,
+    version: 3,
+    action: 'no_show',
+    reason: 'Grace elapsed and the absent team requires a reviewed forfeit',
+  }).expect(200);
+  const body = {
+    matchId: match.id,
+    version: 4,
+    scores: participants.map((p, index) => ({
+      participantId: p.id,
+      placement: index + 1,
+      outcome: index ? 'forfeit' : 'win',
+    })),
+    observation:
+      'Host attendance and elapsed grace confirm no gameplay occurred',
+    reason: 'Record the reviewed unplayed forfeit accurately',
+  };
+  await resultPost(f.root.token, 'draft', {
+    ...body,
+    scores: body.scores.map((sc) => ({
+      ...sc,
+      outcome: sc.placement === 1 ? 'win' : 'loss',
+    })),
+  }).expect(409);
+  const result = (await resultPost(f.root.token, 'draft', body).expect(200))
+    .body as { id: string };
+  await resultPost(f.root.token, 'command', {
+    resultId: result.id,
+    version: 1,
+    action: 'submit',
+    reason: 'Submit no-show observation for independent review',
+  }).expect(200);
+  await resultPost(verifier.token, 'command', {
+    resultId: result.id,
+    version: 2,
+    action: 'verify',
+    reason: 'Independently confirm the unplayed forfeit',
+  }).expect(200);
+  const rows = (
+    await database.db.execute<{ played: number; wins: number }>(
+      sql`select sr.played,sr.wins from standing_rows sr join standing_snapshots ss on ss.id=sr.snapshot_id where ss.tournament_id=${f.event.id} and ss.superseded_at is null`,
+    )
+  ).rows;
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every((r) => r.played === 0 && r.wins === 0));
+  const activities = (
+    await database.db.execute(
+      sql`select 1 from team_activity where details->>'matchId'=${match.id}`,
+    )
+  ).rows;
+  assert.equal(activities.length, 0);
+  const remaining = await database.db
+    .select()
+    .from(schema.matches)
+    .where(eq(schema.matches.tournamentId, f.event.id))
+    .orderBy(schema.matches.ordinal);
+  const final = remaining.at(-1)!;
+  await p11Post(f.root.token, 'command', {
+    matchId: final.id,
+    version: final.version,
+    action: 'cancel',
+    reason: 'Cancel the required final pending an explicit operational ruling',
+  }).expect(200);
+  const bye = remaining.find((m) => m.id !== match.id && m.id !== final.id)!;
+  const [byeParticipant] = await database.db
+    .select()
+    .from(schema.matchParticipants)
+    .where(eq(schema.matchParticipants.matchId, bye.id));
+  await database.db.insert(schema.matchStaff).values([
+    {
+      matchId: bye.id,
+      userId: f.root.userId,
+      capability: 'audit',
+      assignedBy: f.root.userId,
+    },
+    {
+      matchId: bye.id,
+      userId: verifier.userId,
+      capability: 'verify',
+      assignedBy: f.root.userId,
+    },
+  ]);
+  const byeResult = (
+    await resultPost(f.root.token, 'draft', {
+      matchId: bye.id,
+      version: bye.version,
+      scores: [
+        { participantId: byeParticipant.id, placement: 1, outcome: 'win' },
+      ],
+      observation:
+        'Verify the published unplayed bye after the final was cancelled',
+      reason:
+        'Audit the remaining first-round bye without declaring a champion',
+    }).expect(200)
+  ).body as { id: string };
+  await resultPost(f.root.token, 'command', {
+    resultId: byeResult.id,
+    version: 1,
+    action: 'submit',
+    reason: 'Submit the published bye for independent verification',
+  }).expect(200);
+  await resultPost(verifier.token, 'command', {
+    resultId: byeResult.id,
+    version: 2,
+    action: 'verify',
+    reason:
+      'Independently verify the bye while the required final is cancelled',
+  }).expect(200);
+  const [unresolvedEvent] = await database.db
+    .select()
+    .from(schema.tournaments)
+    .where(eq(schema.tournaments.id, f.event.id));
+  assert.notEqual(unresolvedEvent.state, 'completed');
+  const latestFinal = (
+    await database.db.execute<{ final: boolean }>(
+      sql`select final from standing_snapshots where tournament_id=${f.event.id} and superseded_at is null`,
+    )
+  ).rows;
+  assert.ok(
+    latestFinal.length > 0 && latestFinal.every((snapshot) => !snapshot.final),
+  );
+});
+void test('P13/P14 staff drafts, independent verification, bye qualification and a full championship use real result producers', async () => {
+  const f = await p11Setup(
+    'single_elimination',
+    {
+      achievementTypes: [
+        'placement',
+        'participation',
+        'qualification',
+        'champion',
+      ],
+    },
+    'official',
+  );
+  const verifier = await staffAccount(['admin:access']);
+  await p05Step(verifier);
+  const d = (
+    await p11Post(f.root.token, 'draft', {
+      tournamentId: f.event.id,
+      method: 'random',
+      order: [],
+      revision: 0,
+      reason: 'Prepare score producer championship',
+    }).expect(200)
+  ).body as { id: string; revision: number };
+  await p11Post(f.root.token, 'publish', {
+    tournamentId: f.event.id,
+    drawId: d.id,
+    revision: d.revision,
+    reason: 'Publish score producer championship',
+  }).expect(200);
+  await database.db
+    .update(schema.tournaments)
+    .set({
+      registrationOpensAt: new Date(Date.now() - 14400000),
+      registrationClosesAt: new Date(Date.now() - 10800000),
+      participantLockAt: new Date(Date.now() - 7200000),
+      startsAt: new Date(Date.now() - 3600000),
+    })
+    .where(eq(schema.tournaments.id, f.event.id));
+  const matches = await database.db
+    .select()
+    .from(schema.matches)
+    .where(eq(schema.matches.tournamentId, f.event.id))
+    .orderBy(schema.matches.ordinal);
+  for (const match of matches) {
+    const participants = await database.db
+      .select()
+      .from(schema.matchParticipants)
+      .where(eq(schema.matchParticipants.matchId, match.id))
+      .orderBy(schema.matchParticipants.position);
+    assert.ok(
+      participants.length > 0,
+      'Earlier verified results materialise the final participants',
+    );
+    await database.db.insert(schema.matchStaff).values([
+      {
+        matchId: match.id,
+        userId: f.root.userId,
+        capability: 'audit',
+        assignedBy: f.root.userId,
+      },
+      {
+        matchId: match.id,
+        userId: f.root.userId,
+        capability: 'host',
+        assignedBy: f.root.userId,
+      },
+      {
+        matchId: match.id,
+        userId: verifier.userId,
+        capability: 'verify',
+        assignedBy: f.root.userId,
+      },
+    ]);
+    if (participants.length === 2) {
+      const scheduled = (
+        await p11Post(f.root.token, 'schedule', {
+          matchId: match.id,
+          version: 1,
+          startsAt: new Date(
+            Date.now() - 3600000 + match.ordinal * 300000,
+          ).toISOString(),
+          durationMinutes: 1,
+          preparationMinutes: 0,
+          resource: '',
+          reason: 'Schedule actual audited championship play',
+        }).expect(200)
+      ).body as { version?: number };
+      void scheduled;
+      let version = 2;
+      for (const p of participants) {
+        await p11Post(f.root.token, 'command', {
+          matchId: match.id,
+          version: version++,
+          action: 'attendance',
+          participantId: p.id,
+          attendance: 'present',
+          reason: 'Host confirms all competing players',
+        }).expect(200);
+      }
+      await p11Post(f.root.token, 'command', {
+        matchId: match.id,
+        version: version++,
+        action: 'start',
+        reason: 'Begin staff observed competitive play',
+      }).expect(200);
+      await p11Post(f.root.token, 'command', {
+        matchId: match.id,
+        version: version++,
+        action: 'end',
+        reason: 'Observed gameplay has now finished',
+      }).expect(200);
+    }
+    const [fresh] = await database.db
+      .select()
+      .from(schema.matches)
+      .where(eq(schema.matches.id, match.id));
+    const body = {
+      matchId: match.id,
+      version: fresh.version,
+      scores: participants.map((p, index) => ({
+        participantId: p.id,
+        placement: index + 1,
+        score: index ? '1' : '3',
+        outcome: index ? 'loss' : 'win',
+      })),
+      observation:
+        'Staff directly observed the complete match or published bye',
+      reason: 'Record the directly observed outcome',
+    };
+    await resultPost(f.players[0].token, 'draft', body).expect(403);
+    await resultPost(f.root.token, 'draft', {
+      ...body,
+      scores: [{ ...body.scores[0], participantId: randomUUID() }],
+    }).expect(400);
+    const draft = (await resultPost(f.root.token, 'draft', body).expect(200))
+      .body as { id: string; version: number };
+    const publicBefore = (
+      await request(app.getHttpServer())
+        .get(`/api/v1/public/matches/${match.id}`)
+        .expect(200)
+    ).body as { result: unknown };
+    assert.equal(publicBefore.result, null);
+    await resultPost(f.root.token, 'command', {
+      resultId: draft.id,
+      version: 1,
+      action: 'verify',
+      reason: 'Auditors cannot verify their own result',
+    }).expect(403);
+    await resultPost(f.root.token, 'command', {
+      resultId: draft.id,
+      version: 1,
+      action: 'submit',
+      reason: 'Submit independent staff review',
+    }).expect(200);
+    await resultPost(verifier.token, 'command', {
+      resultId: draft.id,
+      version: 1,
+      action: 'verify',
+      reason: 'Reject a stale independent staff review',
+    }).expect(409);
+    const verified = {
+      resultId: draft.id,
+      version: 2,
+      action: 'verify',
+      reason: 'Independent verifier confirms observed result',
+    };
+    await resultPost(verifier.token, 'command', verified).expect(200);
+    await resultPost(verifier.token, 'command', verified).expect(409);
+    const pub = (
+      await request(app.getHttpServer())
+        .get(`/api/v1/public/matches/${match.id}`)
+        .expect(200)
+    ).body as { result: { scores: unknown[] } };
+    assert.equal(pub.result.scores.length, participants.length);
+  }
+  const [event] = await database.db
+    .select()
+    .from(schema.tournaments)
+    .where(eq(schema.tournaments.id, f.event.id));
+  assert.equal(event.state, 'completed');
+  const pub = (
+    await request(app.getHttpServer())
+      .get(`/api/v1/public/tournaments/${f.event.id}`)
+      .expect(200)
+  ).body as {
+    standings: {
+      final: boolean;
+      rows: { position: number; progression: string }[];
+    };
+  };
+  assert.equal(pub.standings.final, true);
+  assert.equal(pub.standings.rows.length, 3);
+  assert.equal(pub.standings.rows[0].progression, 'qualified');
+  const seasonTable = (
+    await request(app.getHttpServer())
+      .get(`/api/v1/public/seasons/${f.input.seasonId}`)
+      .expect(200)
+  ).body as {
+    competitions: {
+      event: { category: string };
+      standings: { final: boolean };
+    }[];
+  };
+  assert.equal(seasonTable.competitions.length, 1);
+  assert.ok(
+    seasonTable.competitions.every((c) => c.event.category === 'official'),
+  );
+  assert.equal(seasonTable.competitions[0].standings.final, true);
+  const nextSeason = (
+    await p09Post(f.root.token, 'season', {
+      gameId: f.game.id,
+      name: 'Next independent season',
+      startsAt: new Date(Date.now() + 86400000).toISOString(),
+      endsAt: new Date(Date.now() + 172800000).toISOString(),
+      reason: 'Start a fresh season while preserving the previous final',
+    }).expect(200)
+  ).body as { id: string };
+  await request(app.getHttpServer())
+    .get(`/api/v1/public/seasons/${nextSeason.id}`)
+    .expect(404);
+  const privateSeasons = (
+    await request(app.getHttpServer())
+      .get('/api/v1/competitions/workspace')
+      .set('Authorization', `Bearer ${f.players[0].token}`)
+      .expect(200)
+  ).body as { seasons: unknown[] };
+  assert.equal(privateSeasons.seasons.length, 0);
+
+  const sources = await database.db
+    .select()
+    .from(schema.resultRevisions)
+    .where(eq(schema.resultRevisions.tournamentId, f.event.id));
+  assert.equal(sources.filter((r) => r.state === 'verified').length, 3);
+
+  await database.db.insert(schema.permissionGrants).values({
+    userId: verifier.userId,
+    capability: 'achievements:issue',
+    tournamentId: f.event.id,
+    grantedBy: f.root.userId,
+  });
+  const record = (token: string, body: object) =>
+    request(app.getHttpServer())
+      .post('/api/v1/records/command')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        tournamentId: f.event.id,
+        reason: 'Issue an attributable verified competitive record',
+        ...body,
+      });
+  await record(f.root.token, { action: 'approve_issuer' }).expect(200);
+  const champion = (
+    await database.db.execute<{ teamId: string }>(
+      sql`select e.team_id as "teamId" from standing_rows sr join entries e on e.id=sr.entry_id join standing_snapshots ss on ss.id=sr.snapshot_id where ss.tournament_id=${f.event.id} and ss.final and ss.superseded_at is null and sr.position=1`,
+    )
+  ).rows[0];
+  await record(verifier.token, {
+    action: 'issue',
+    type: 'community_win',
+    teamId: champion.teamId,
+  }).expect(400);
+  const award = (
+    await record(verifier.token, {
+      action: 'issue',
+      type: 'placement',
+      teamId: champion.teamId,
+    }).expect(200)
+  ).body as { id: string; onChain: string };
+  assert.equal(award.onChain, 'deferred');
+  const runnerUp = (
+    await database.db.execute<{ teamId: string }>(
+      sql`select e.team_id as "teamId" from standing_rows sr join entries e on e.id=sr.entry_id join standing_snapshots ss on ss.id=sr.snapshot_id where ss.tournament_id=${f.event.id} and ss.final and ss.superseded_at is null and sr.position=2`,
+    )
+  ).rows[0];
+  await record(verifier.token, {
+    action: 'issue',
+    type: 'qualification',
+    teamId: runnerUp.teamId,
+  }).expect(200);
+
+  await record(verifier.token, {
+    action: 'issue',
+    type: 'official_championship',
+    teamId: champion.teamId,
+  }).expect(200);
+  await record(verifier.token, {
+    action: 'issue',
+    type: 'participation',
+    userId: f.root.userId,
+  }).expect(400);
+  await record(verifier.token, {
+    action: 'issue',
+    type: 'participation',
+    userId: f.players[0].userId,
+  }).expect(200);
+  const eligiblePlayers = (
+    await request(app.getHttpServer())
+      .get(`/api/v1/records/work/${f.event.id}`)
+      .set('Authorization', `Bearer ${verifier.token}`)
+      .expect(200)
+  ).body as { players: { id: string }[] };
+  assert.ok(eligiblePlayers.players.some((p) => p.id === f.players[0].userId));
+  assert.ok(!eligiblePlayers.players.some((p) => p.id === f.root.userId));
+  assert.equal(
+    (
+      (
+        await record(verifier.token, {
+          action: 'issue',
+          type: 'placement',
+          teamId: champion.teamId,
+        }).expect(200)
+      ).body as { id: string }
+    ).id,
+    award.id,
+  );
+  // Correct an actually verified semifinal after its final has been played.
+  const semifinal = matches.find(
+    (m) =>
+      m.ordinal < 3 &&
+      sources.find((r) => r.matchId === m.id)?.observationBasis !== 'staff_bye',
+  )!;
+  const people = await database.db
+    .select()
+    .from(schema.matchParticipants)
+    .where(eq(schema.matchParticipants.matchId, semifinal.id))
+    .orderBy(schema.matchParticipants.position);
+  const [entry] = await database.db
+    .select()
+    .from(schema.entries)
+    .where(eq(schema.entries.id, people[0].entryId));
+  const owner = f.players[f.teams.findIndex((t) => t.id === entry.teamId)];
+  await database.db.insert(schema.matchStaff).values({
+    matchId: semifinal.id,
+    userId: verifier.userId,
+    capability: 'resolve_dispute',
+    assignedBy: f.root.userId,
+  });
+  const review = (
+    await p15Post(owner.token, 'appeal', {
+      matchId: semifinal.id,
+      teamId: entry.teamId,
+      reason: 'Appeal a reviewed observation discrepancy',
+    }).expect(200)
+  ).body as { id: string };
+  await p15Post(verifier.token, 'claim', {
+    id: review.id,
+    version: 1,
+    reason: 'Independently review the completed source outcome',
+  }).expect(200);
+  const correction = (
+    await p15Post(f.root.token, 'draft', {
+      id: review.id,
+      version: 2,
+      sourceResultId: sources.find((r) => r.matchId === semifinal.id)!.id,
+      scores: people.map((p, index) => ({
+        participantId: p.id,
+        placement: index ? 1 : 2,
+        score: index ? '3' : '1',
+        outcome: index ? 'win' : 'loss',
+      })),
+      observation:
+        'Independent audit confirms the original participant order was reversed',
+      reason: 'Correct the observed semifinal result',
+    }).expect(200)
+  ).body as { resultId: string };
+  const preview = (
+    await request(app.getHttpServer())
+      .get(`/api/v1/reviews/impact/${review.id}`)
+      .set('Authorization', `Bearer ${verifier.token}`)
+      .expect(200)
+  ).body as { fingerprint: string; requiresExplicitRuling: boolean };
+  assert.equal(preview.requiresExplicitRuling, true);
+  const decision = {
+    id: review.id,
+    version: 2,
+    fingerprint: preview.fingerprint,
+    resultId: correction.resultId,
+    reason:
+      'Void the affected final and order a fresh independently audited replay',
+    replayDownstream: false,
+  };
+  await p15Post(verifier.token, 'apply', decision).expect(409);
+  const applied = (
+    await p15Post(verifier.token, 'apply', {
+      ...decision,
+      replayDownstream: true,
+    }).expect(200)
+  ).body as { replays: Record<string, string> };
+  await p15Post(verifier.token, 'apply', {
+    ...decision,
+    replayDownstream: true,
+  }).expect(409);
+  const oldFinal = matches.at(-1)!;
+  assert.ok(applied.replays[oldFinal.id]);
+  const [cancelled] = await database.db
+    .select()
+    .from(schema.matches)
+    .where(eq(schema.matches.id, oldFinal.id));
+  assert.equal(cancelled.state, 'cancelled');
+  assert.ok(cancelled.startedAt);
+  const replacementPeople = await database.db
+    .select()
+    .from(schema.matchParticipants)
+    .where(eq(schema.matchParticipants.matchId, applied.replays[oldFinal.id]));
+  assert.equal(replacementPeople.length, 2);
+  const after = (
+    await request(app.getHttpServer())
+      .get(`/api/v1/public/tournaments/${f.event.id}`)
+      .expect(200)
+  ).body as { standings: { final: boolean } };
+  assert.equal(after.standings.final, false);
+  const [revokedAward] = await database.db
+    .select()
+    .from(schema.achievements)
+    .where(eq(schema.achievements.id, award.id));
+  assert.ok(revokedAward.revokedAt);
+  const [reopened] = await database.db
+    .select()
+    .from(schema.tournaments)
+    .where(eq(schema.tournaments.id, f.event.id));
+  await p09Post(f.root.token, 'transition', {
+    id: f.event.id,
+    version: reopened.version,
+    action: 'cancel',
+    reason:
+      'Platform ends the reopened event after resolving reviews and broadcasts',
+  }).expect(200);
+  const [closedEvent] = await database.db
+    .select()
+    .from(schema.tournaments)
+    .where(eq(schema.tournaments.id, f.event.id));
+  assert.equal(closedEvent.state, 'cancelled');
+  const [retainedFinal] = await database.db
+    .select()
+    .from(schema.matches)
+    .where(eq(schema.matches.id, oldFinal.id));
+  assert.equal(+retainedFinal.startedAt!, +cancelled.startedAt);
+  const [retainedResult] = await database.db
+    .select()
+    .from(schema.resultRevisions)
+    .where(eq(schema.resultRevisions.id, correction.resultId));
+  assert.equal(retainedResult.state, 'verified');
+});
+
+void test('P14 placement series wait for every verified match and resolve ties with an extra audited match', async () => {
+  const f = await p11Setup('placement_heats', {
+    teamsPerHeat: 2,
+    advance: 1,
+    matchesPerStage: 2,
+    placementPoints: [1, 0],
+  });
+  const verifier = await staffAccount(['admin:access']);
+  await p05Step(verifier);
+  const draw = (
+    await p11Post(f.root.token, 'draft', {
+      tournamentId: f.event.id,
+      method: 'random',
+      order: [],
+      revision: 0,
+      reason: 'Prepare multiple-game heat qualification',
+    }).expect(200)
+  ).body as { id: string; revision: number };
+  await p11Post(f.root.token, 'publish', {
+    tournamentId: f.event.id,
+    drawId: draw.id,
+    revision: draw.revision,
+    reason: 'Publish frozen placement series',
+  }).expect(200);
+  await database.db
+    .update(schema.tournaments)
+    .set({
+      registrationOpensAt: new Date(Date.now() - 14400000),
+      registrationClosesAt: new Date(Date.now() - 10800000),
+      participantLockAt: new Date(Date.now() - 7200000),
+      startsAt: new Date(Date.now() - 7200000),
+    })
+    .where(eq(schema.tournaments.id, f.event.id));
+  let played = 0;
+  for (let loop = 0; loop < 10; loop++) {
+    const candidates = (
+      await database.db.execute<{ id: string; ordinal: number }>(
+        sql`select m.id,m.ordinal from matches m where m.tournament_id=${f.event.id} and not exists(select 1 from result_revisions rr where rr.match_id=m.id and rr.state='verified') and (select count(*) from match_participants mp where mp.match_id=m.id)=(select count(*) from draw_slots ds where ds.match_id=m.id and not ds.bye) order by m.ordinal`,
+      )
+    ).rows;
+    if (!candidates.length) break;
+    const match = candidates[0];
+    const people = await database.db
+      .select()
+      .from(schema.matchParticipants)
+      .where(eq(schema.matchParticipants.matchId, match.id))
+      .orderBy(schema.matchParticipants.position);
+    await database.db.insert(schema.matchStaff).values([
+      {
+        matchId: match.id,
+        userId: f.root.userId,
+        capability: 'audit',
+        assignedBy: f.root.userId,
+      },
+      {
+        matchId: match.id,
+        userId: f.root.userId,
+        capability: 'host',
+        assignedBy: f.root.userId,
+      },
+      {
+        matchId: match.id,
+        userId: verifier.userId,
+        capability: 'verify',
+        assignedBy: f.root.userId,
+      },
+    ]);
+    let version = 1;
+    if (people.length > 1) {
+      await p11Post(f.root.token, 'schedule', {
+        matchId: match.id,
+        version: version++,
+        startsAt: new Date(
+          Date.now() - 3600000 + played * 120000,
+        ).toISOString(),
+        durationMinutes: 1,
+        preparationMinutes: 0,
+        resource: '',
+        reason: 'Schedule the next observed heat game',
+      }).expect(200);
+      for (const p of people)
+        await p11Post(f.root.token, 'command', {
+          matchId: match.id,
+          version: version++,
+          action: 'attendance',
+          participantId: p.id,
+          attendance: 'present',
+          reason: 'Verify attendance for heat game',
+        }).expect(200);
+      await p11Post(f.root.token, 'command', {
+        matchId: match.id,
+        version: version++,
+        action: 'start',
+        reason: 'Begin actual heat game observation',
+      }).expect(200);
+      await p11Post(f.root.token, 'command', {
+        matchId: match.id,
+        version: version++,
+        action: 'end',
+        reason: 'Finish actual heat game observation',
+      }).expect(200);
+    }
+    const reversed = match.ordinal === 2;
+    const draft = (
+      await resultPost(f.root.token, 'draft', {
+        matchId: match.id,
+        version,
+        scores: people.map((p, index) => ({
+          participantId: p.id,
+          placement: reversed ? people.length - index : index + 1,
+          score: '1',
+          outcome: 'placed',
+        })),
+        observation:
+          'Auditor observed the complete placement or authorised walkover',
+        reason: 'Record observed placement under frozen rules',
+      }).expect(200)
+    ).body as { id: string };
+    await resultPost(f.root.token, 'command', {
+      resultId: draft.id,
+      version: 1,
+      action: 'submit',
+      reason: 'Submit observed heat placements',
+    }).expect(200);
+    await resultPost(verifier.token, 'command', {
+      resultId: draft.id,
+      version: 2,
+      action: 'verify',
+      reason: 'Independently verify observed placements',
+    }).expect(200);
+    played++;
+  }
+  const [event] = await database.db
+    .select()
+    .from(schema.tournaments)
+    .where(eq(schema.tournaments.id, f.event.id));
+  assert.equal(event.state, 'completed');
+  assert.ok(
+    played > 6,
+    'Tied two-game heat creates an additional audited match',
+  );
+  const snapshots = await database.db
+    .select()
+    .from(schema.standingSnapshots)
+    .where(eq(schema.standingSnapshots.tournamentId, f.event.id));
+  assert.equal(snapshots.filter((s) => s.final && !s.supersededAt).length, 1);
+  const [stage] = await database.db
+    .select()
+    .from(schema.stages)
+    .where(eq(schema.stages.tournamentId, f.event.id));
+  const ties = Object.values(
+    stage.configuration.tiebreaks as Record<string, string[]>,
+  ).flat();
+  assert.equal(ties.length, 1);
+  async function correct(matchId: string) {
+    await database.db
+      .insert(schema.matchStaff)
+      .values({
+        matchId,
+        userId: verifier.userId,
+        capability: 'resolve_dispute',
+        assignedBy: f.root.userId,
+      })
+      .onConflictDoNothing();
+    const [source] = await database.db
+      .select()
+      .from(schema.resultRevisions)
+      .where(
+        sql`${schema.resultRevisions.matchId}=${matchId} and ${schema.resultRevisions.state}='verified'`,
+      );
+    const people = await database.db
+      .select()
+      .from(schema.matchParticipants)
+      .where(eq(schema.matchParticipants.matchId, matchId))
+      .orderBy(schema.matchParticipants.position);
+    const c = (
+      await p15Post(verifier.token, 'appeal', {
+        matchId,
+        reason: 'Recheck this played component of the qualification series',
+      }).expect(200)
+    ).body as { id: string };
+    await p15Post(verifier.token, 'claim', {
+      id: c.id,
+      version: 1,
+      reason: 'Hold dependent matches while auditing the series',
+    }).expect(200);
+    const draft = (
+      await p15Post(f.root.token, 'draft', {
+        id: c.id,
+        version: 2,
+        sourceResultId: source.id,
+        scores: people.map((p, index) => ({
+          participantId: p.id,
+          placement: people.length - index,
+          score: '1',
+          outcome: 'placed',
+        })),
+        observation:
+          'Auditor confirms that the observed placement order was reversed',
+        reason: 'Correct the observed series component',
+      }).expect(200)
+    ).body as { resultId: string };
+    const impact = (
+      await request(app.getHttpServer())
+        .get(`/api/v1/reviews/impact/${c.id}`)
+        .set('Authorization', `Bearer ${verifier.token}`)
+        .expect(200)
+    ).body as { fingerprint: string; progression: unknown[] };
+    assert.ok(
+      impact.progression.length > 0,
+      'Component corrections preview canonical qualification effects',
+    );
+    await p15Post(verifier.token, 'apply', {
+      id: c.id,
+      version: 2,
+      resultId: draft.resultId,
+      fingerprint: impact.fingerprint,
+      replayDownstream: true,
+      reason:
+        'Independently correct the component and replace all affected downstream play',
+    }).expect(200);
+  }
+  await correct(ties[0]);
+  const current = (
+    await database.db
+      .select()
+      .from(schema.standingSnapshots)
+      .where(
+        sql`${schema.standingSnapshots.tournamentId}=${f.event.id} and ${schema.standingSnapshots.supersededAt} is null`,
+      )
+  )[0];
+  assert.equal(current.final, false);
+  const [firstGame] = await database.db
+    .select()
+    .from(schema.matches)
+    .where(eq(schema.matches.tournamentId, f.event.id))
+    .orderBy(schema.matches.ordinal)
+    .limit(1);
+  await correct(firstGame.id);
+  const [oldTie] = await database.db
+    .select()
+    .from(schema.matches)
+    .where(eq(schema.matches.id, ties[0]));
+  assert.equal(oldTie.state, 'cancelled');
+  const activeEffects = await database.db.execute<{ n: number }>(
+    sql`select count(*)::int as n from (select pe.entry_id,pe.source_result_id from progression_events pe join result_revisions rr on rr.id=pe.source_result_id where pe.tournament_id=${f.event.id} and pe.superseded_at is null and rr.state='verified' group by pe.entry_id,pe.source_result_id having count(*)>1) duplicate`,
+  );
+  assert.equal(activeEffects.rows[0].n, 0);
+});
+
+void test('P18 inbox ownership, essential preferences and email retry never change competition outcomes', async () => {
+  const owner = await account(randomUUID()),
+    other = await account(randomUUID());
+  const [n] = await database.db
+    .insert(schema.notifications)
+    .values({
+      userId: owner.userId,
+      type: 'test.optional',
+      payload: { roomSecret: 'private sentinel', matchId: randomUUID() },
+      dedupeKey: randomUUID(),
+      essential: false,
+    })
+    .returning();
+  const get = (token: string) =>
+    request(app.getHttpServer())
+      .get('/api/v1/notifications/inbox')
+      .set('Authorization', `Bearer ${token}`);
+  const cmd = (token: string, body: object) =>
+    request(app.getHttpServer())
+      .post('/api/v1/notifications/command')
+      .set('Authorization', `Bearer ${token}`)
+      .send(body);
+  const inbox = (await get(owner.token).expect(200)).body as {
+    items: { id: string; payload: unknown }[];
+  };
+  assert.ok(inbox.items.some((x) => x.id === n.id));
+  assert.ok(!JSON.stringify(inbox).includes('private sentinel'));
+  await cmd(other.token, { action: 'read', id: n.id }).expect(404);
+  await cmd(owner.token, { action: 'read', id: n.id }).expect(200);
+  await cmd(owner.token, {
+    action: 'preference',
+    channel: 'in_app',
+    type: '*',
+    enabled: false,
+  }).expect(200);
+  assert.equal(
+    ((await get(owner.token).expect(200)).body as { items: unknown[] }).items
+      .length,
+    0,
+  );
+  const [essential] = await database.db
+    .insert(schema.notifications)
+    .values({
+      userId: owner.userId,
+      type: 'match.assignment',
+      payload: {},
+      dedupeKey: randomUUID(),
+      essential: true,
+    })
+    .returning();
+  assert.equal(
+    ((await get(owner.token).expect(200)).body as { items: unknown[] }).items
+      .length,
+    1,
+  );
+  // Isolate the delivery being rehearsed from other fixtures in this disposable database.
+  await database.db.insert(schema.notificationDeliveries).values({
+    notificationId: essential.id,
+    channel: 'email',
+    createdAt: new Date(0),
+  });
+  emailProvider.enabled = false;
+  await app.get(NotificationsService).reconcile();
+  let delivery = (
+    await database.db
+      .select()
+      .from(schema.notificationDeliveries)
+      .where(eq(schema.notificationDeliveries.notificationId, essential.id))
+  )[0];
+  assert.equal(delivery.lastErrorCode, 'MAIL_NOT_CONFIGURED');
+  emailProvider.enabled = true;
+  await cmd(owner.token, { action: 'retry', id: essential.id }).expect(200);
+  // Process the selected pending delivery first without invoking any real provider.
+  await database.db
+    .update(schema.notificationDeliveries)
+    .set({ createdAt: new Date(0) })
+    .where(eq(schema.notificationDeliveries.id, delivery.id));
+  await app.get(NotificationsService).reconcile();
+  delivery = (
+    await database.db
+      .select()
+      .from(schema.notificationDeliveries)
+      .where(eq(schema.notificationDeliveries.id, delivery.id))
+  )[0];
+  assert.equal(delivery.state, 'succeeded');
+  assert.ok(emailProvider.sent.includes(`hiosis-notification:${essential.id}`));
+});
+void test('P18 inactivity protects accepted teams, preserves history and reactivation enforces capacity', async () => {
+  const f = await p09Setup();
+  await request(app.getHttpServer())
+    .post('/api/v1/lifecycle/policy')
+    .set('Authorization', `Bearer ${f.root.token}`)
+    .send({
+      gameId: f.game.id,
+      inactiveDays: 60,
+      warningDays: 14,
+      reason: 'Configure measured activity and warning windows',
+    })
+    .expect(200);
+  await p09Post(f.root.token, 'transition', {
+    id: f.event.id,
+    version: 1,
+    action: 'publish',
+    reason: 'Publish inactivity protection rehearsal',
+  }).expect(200);
+  await p09Post(f.root.token, 'transition', {
+    id: f.event.id,
+    version: 2,
+    action: 'open',
+    reason: 'Open inactivity protection rehearsal',
+  }).expect(200);
+  const application = (
+    await p09Post(f.players[0].token, 'apply', {
+      id: f.event.id,
+      teamId: f.teams[0].id,
+      rosterUserIds: [f.players[0].userId],
+    }).expect(200)
+  ).body as { id: string };
+  await p09Post(f.root.token, 'admission', {
+    id: f.event.id,
+    applicationId: application.id,
+    action: 'accept',
+    reason: 'Protect an accepted competition obligation',
+  }).expect(200);
+  const ids = f.teams.map((t) => t.id);
+  await database.db.execute(
+    sql`update teams set created_at=clock_timestamp()-interval '90 days' where id in (${sql.join(
+      ids.map((id) => sql`${id}`),
+      sql`,`,
+    )})`,
+  );
+  await database.db.execute(
+    sql`update team_activity set occurred_at=clock_timestamp()-interval '80 days' where team_id in (${sql.join(
+      ids.map((id) => sql`${id}`),
+      sql`,`,
+    )})`,
+  );
+  const lifecycle = app.get(LifecycleService);
+  await lifecycle.sweep();
+  await lifecycle.sweep();
+  const [protectedTeam] = await database.db
+    .select()
+    .from(schema.teams)
+    .where(eq(schema.teams.id, f.teams[0].id));
+  assert.equal(protectedTeam.state, 'active');
+  const [warned] = await database.db
+    .select()
+    .from(schema.teams)
+    .where(eq(schema.teams.id, f.teams[1].id));
+  assert.equal(warned.state, 'at_risk');
+  const warnings = await database.db
+    .select()
+    .from(schema.inactivityCases)
+    .where(eq(schema.inactivityCases.teamId, warned.id));
+  assert.equal(warnings.length, 1);
+  await database.db
+    .update(schema.inactivityCases)
+    .set({ responseDeadline: new Date(Date.now() - 1000) })
+    .where(eq(schema.inactivityCases.id, warnings[0].id));
+  await lifecycle.sweep();
+  const [inactive] = await database.db
+    .select()
+    .from(schema.teams)
+    .where(eq(schema.teams.id, warned.id));
+  assert.equal(inactive.state, 'inactive');
+  await request(app.getHttpServer())
+    .get(`/api/v1/lifecycle/history/${warned.id}`)
+    .expect(200);
+  const command = (token: string) =>
+    request(app.getHttpServer())
+      .post('/api/v1/lifecycle/command')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        teamId: warned.id,
+        action: 'reactivate',
+        reason: 'Resume competition using the existing permanent team identity',
+      });
+  await command(f.players[2].token).expect(403);
+  await database.db
+    .update(schema.games)
+    .set({ activeTeamCapacity: 1 })
+    .where(eq(schema.games.id, f.game.id));
+  await command(f.players[1].token).expect(409);
+  await database.db
+    .update(schema.games)
+    .set({ activeTeamCapacity: 10 })
+    .where(eq(schema.games.id, f.game.id));
+  await command(f.players[1].token).expect(200);
+  const members = await database.db
+    .select()
+    .from(schema.teamMembers)
+    .where(eq(schema.teamMembers.teamId, warned.id));
+  assert.equal(members.length, 1);
+});
+
+void test('P10 multiple waiting offers preserve FIFO reservations and allow concurrent owner acceptance', async () => {
+  const f = await p09Setup();
+  await p09Post(f.root.token, 'transition', {
+    id: f.event.id,
+    version: 1,
+    action: 'publish',
+    reason: 'Publish multiple waiting offer rehearsal',
+  }).expect(200);
+  await p09Post(f.root.token, 'transition', {
+    id: f.event.id,
+    version: 2,
+    action: 'open',
+    reason: 'Open reviewed team applications',
+  }).expect(200);
+  const apps = [] as { id: string }[];
+  for (let n = 0; n < 2; n++) {
+    apps.push(
+      (
+        await p09Post(f.players[n].token, 'apply', {
+          id: f.event.id,
+          teamId: f.teams[n].id,
+          rosterUserIds: [f.players[n].userId],
+        }).expect(200)
+      ).body as { id: string },
+    );
+    await p09Post(f.root.token, 'admission', {
+      id: f.event.id,
+      applicationId: apps[n].id,
+      action: 'waitlist',
+      reason: 'Record ordered eligible waiting applicant',
+    }).expect(200);
+  }
+  for (const a of apps)
+    await p09Post(f.root.token, 'admission', {
+      id: f.event.id,
+      applicationId: a.id,
+      action: 'offer',
+      reason: 'Reserve an available slot for the next waiting team',
+    }).expect(200);
+  const offers = await database.db
+    .select()
+    .from(schema.waitingListOffers)
+    .where(eq(schema.waitingListOffers.tournamentId, f.event.id))
+    .orderBy(schema.waitingListOffers.offeredAt);
+  assert.equal(offers.length, 2);
+  await database.db
+    .update(schema.waitingListOffers)
+    .set({ expiresAt: new Date(Date.now() + 30 * 60000) })
+    .where(eq(schema.waitingListOffers.tournamentId, f.event.id));
+  await app.get(NotificationsService).reconcile();
+  await app.get(NotificationsService).reconcile();
+  const reminders = await database.db
+    .select()
+    .from(schema.notifications)
+    .where(
+      and(
+        eq(schema.notifications.tournamentId, f.event.id),
+        eq(schema.notifications.type, 'waiting.offer_deadline'),
+      ),
+    );
+  assert.equal(reminders.length, 2);
+  assert.deepEqual(
+    reminders.map((n) => n.userId).sort(),
+    f.players
+      .slice(0, 2)
+      .map((p) => p.userId)
+      .sort(),
+  );
+  const capacityNotices = await database.db
+    .select()
+    .from(schema.notifications)
+    .where(
+      and(
+        eq(schema.notifications.tournamentId, f.event.id),
+        eq(schema.notifications.type, 'competition.capacity_reached'),
+      ),
+    );
+  assert.equal(capacityNotices.length, 2);
+  const waiting = await database.db
+    .select()
+    .from(schema.waitingListEntries)
+    .where(eq(schema.waitingListEntries.tournamentId, f.event.id));
+  await Promise.all(
+    f.players.slice(0, 2).map((p, n) =>
+      p09Post(p.token, 'admission', {
+        id: f.event.id,
+        offerId: offers.find(
+          (o) =>
+            o.waitingListEntryId ===
+            waiting.find((w) => w.applicationId === apps[n].id)!.id,
+        )!.id,
+        action: 'offer_accept',
+        reason: 'Accept the ordered reserved competition slot',
+      }).expect(200),
+    ),
+  );
+  const entries = await database.db
+    .select()
+    .from(schema.entries)
+    .where(eq(schema.entries.tournamentId, f.event.id));
+  assert.equal(entries.length, 2);
+  await p09Post(f.players[0].token, 'admission', {
+    id: f.event.id,
+    applicationId: apps[0].id,
+    action: 'withdraw',
+    reason: 'Withdraw before participant locks',
+  }).expect(200);
+  await p09Post(f.players[0].token, 'admission', {
+    id: f.event.id,
+    applicationId: apps[0].id,
+    action: 'withdraw',
+    reason: 'Repeated withdrawal must not duplicate effects',
+  }).expect(409);
+});
+void test('P10 deadline closure preserves timely applications and audits reopening before the draw', async () => {
+  const f = await p09Setup();
+  await p09Post(f.root.token, 'transition', {
+    id: f.event.id,
+    version: 1,
+    action: 'publish',
+    reason: 'Publish deadline lifecycle rehearsal',
+  }).expect(200);
+  await p09Post(f.root.token, 'transition', {
+    id: f.event.id,
+    version: 2,
+    action: 'open',
+    reason: 'Open deadline lifecycle rehearsal',
+  }).expect(200);
+  const appId = (
+    (
+      await p09Post(f.players[0].token, 'apply', {
+        id: f.event.id,
+        teamId: f.teams[0].id,
+        rosterUserIds: [f.players[0].userId],
+      }).expect(200)
+    ).body as { id: string }
+  ).id;
+  await p09Post(f.root.token, 'transition', {
+    id: f.event.id,
+    version: 3,
+    action: 'adjust',
+    closesAt: new Date(Date.now() - 1000).toISOString(),
+    reason: 'Apply the reviewed early application deadline',
+  }).expect(200);
+  await app.get(CompetitionsService).closeDueRegistration();
+  await app.get(CompetitionsService).closeDueRegistration();
+  const [closed] = await database.db
+    .select()
+    .from(schema.tournaments)
+    .where(eq(schema.tournaments.id, f.event.id));
+  assert.equal(closed.state, 'registration_closed');
+  await p09Post(f.players[1].token, 'apply', {
+    id: f.event.id,
+    teamId: f.teams[1].id,
+    rosterUserIds: [f.players[1].userId],
+  }).expect(409);
+  await p09Post(f.root.token, 'admission', {
+    id: f.event.id,
+    applicationId: appId,
+    action: 'accept',
+    reason: 'A timely application remains eligible for review',
+  }).expect(200);
+  await p09Post(f.root.token, 'transition', {
+    id: f.event.id,
+    version: closed.version,
+    action: 'adjust',
+    closesAt: new Date(Date.now() + 3600000).toISOString(),
+    reason: 'Extend the reviewed application window before locks',
+  }).expect(200);
+  await p09Post(f.root.token, 'transition', {
+    id: f.event.id,
+    version: closed.version + 1,
+    action: 'open',
+    reason: 'Reopen registration after an authorised deadline extension',
+  }).expect(200);
+  await p09Post(f.players[1].token, 'apply', {
+    id: f.event.id,
+    teamId: f.teams[1].id,
+    rosterUserIds: [f.players[1].userId],
+  }).expect(200);
+  await app.get(NotificationsService).reconcile();
+  await app.get(NotificationsService).reconcile();
+  const deadlineNotices = await database.db
+    .select()
+    .from(schema.notifications)
+    .where(
+      and(
+        eq(schema.notifications.tournamentId, f.event.id),
+        eq(schema.notifications.type, 'competition.deadline'),
+      ),
+    );
+  assert.ok(deadlineNotices.length > 0);
+  assert.equal(
+    new Set(deadlineNotices.map((n) => n.userId)).size,
+    deadlineNotices.length,
+  );
+});
+void test('P18 private media retention honours competition review holds and deletes only expired audit files', async () => {
+  const f = await p15Setup();
+  const storage = app.get(StorageService);
+  const media = await storage.put(
+    { userId: f.root.userId, capabilities: new Set(['media:write']) },
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    'image/png',
+  );
+  await database.db.insert(schema.auditMaterials).values({
+    resultRevisionId: f.result.id,
+    mediaObjectId: media.id,
+    attachedBy: f.root.userId,
+  });
+  await database.db
+    .update(schema.tournaments)
+    .set({ state: 'completed', closedAt: new Date(Date.now() - 31 * 86400000) })
+    .where(eq(schema.tournaments.id, f.event.id));
+  const [review] = await database.db
+    .insert(schema.disputes)
+    .values({
+      matchId: f.match.id,
+      tournamentId: f.event.id,
+      resultRevisionId: f.result.id,
+      raisedBy: f.root.userId,
+      reason: 'Preserve private material for the active result appeal',
+      deadlineAt: new Date(Date.now() + 3600000),
+    })
+    .returning();
+  await storage.purgeExpiredAudit();
+  assert.equal(
+    (
+      await database.db
+        .select()
+        .from(schema.mediaObjects)
+        .where(eq(schema.mediaObjects.id, media.id))
+    )[0].deletedAt,
+    null,
+  );
+  await storage.get(
+    { userId: f.root.userId, capabilities: new Set() },
+    media.id,
+  );
+  await database.db
+    .update(schema.disputes)
+    .set({ state: 'resolved' })
+    .where(eq(schema.disputes.id, review.id));
+  await storage.purgeExpiredAudit();
+  assert.ok(
+    (
+      await database.db
+        .select()
+        .from(schema.mediaObjects)
+        .where(eq(schema.mediaObjects.id, media.id))
+    )[0].deletedAt,
+  );
+  await assert.rejects(
+    storage.get({ userId: f.root.userId, capabilities: new Set() }, media.id),
+  );
+  const [history] = await database.db
+    .select()
+    .from(schema.resultRevisions)
+    .where(eq(schema.resultRevisions.id, f.result.id));
+  assert.equal(history.state, 'verified');
 });

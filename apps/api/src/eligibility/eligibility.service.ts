@@ -476,7 +476,7 @@ export class EligibilityService {
       recentMatches: number;
       suspended: boolean;
     }>(
-      sql`select u.id,u.display_name as name,floor(extract(epoch from (clock_timestamp()-u.created_at))/86400)::int as "ageDays",(u.disabled_at is null and u.anonymised_at is null and u.email_verified_at is not null) as active,(p.id is not null) as "profileExists",(u.profile_completed_at is not null) as "profileComplete",(p.handle is not null and p.confirmed_at is not null) as "confirmedHandle",coalesce(p.version,0) as "profileVersion",(select count(distinct rr.match_id)::int from result_revisions rr join matches m on m.id=rr.match_id join tournaments t on t.id=rr.tournament_id join result_scores s on s.result_revision_id=rr.id join match_participants mp on mp.id=s.participant_id where t.game_id=${gameId} and t.category in (${categories}) and rr.state='verified' and m.state<>'cancelled' and s.outcome in ('win','loss','draw','placed') and exists(select 1 from match_lineups l join roster_players rp on rp.id=l.roster_player_id where l.participant_id=mp.id and rp.user_id=u.id)) as "verifiedMatches",(select count(distinct rr.match_id)::int from result_revisions rr join matches m on m.id=rr.match_id join tournaments t on t.id=rr.tournament_id join result_scores s on s.result_revision_id=rr.id join match_participants mp on mp.id=s.participant_id where t.game_id=${gameId} and t.category in (${categories}) and rr.state='verified' and rr.verified_at>=clock_timestamp()-make_interval(days=>${r.activeWithinDays}) and m.state<>'cancelled' and s.outcome in ('win','loss','draw','placed') and exists(select 1 from match_lineups l join roster_players rp on rp.id=l.roster_player_id where l.participant_id=mp.id and rp.user_id=u.id)) as "recentMatches",exists(select 1 from suspensions s where s.user_id=u.id and s.revoked_at is null and s.starts_at<=clock_timestamp() and (s.ends_at is null or s.ends_at>clock_timestamp()) and (s.game_id=${gameId} or (s.game_id is null and s.tournament_id is null) or s.tournament_id=${tournamentId ?? null}::uuid)) as suspended from users u left join player_game_profiles p on p.user_id=u.id and p.game_id=${gameId} where u.id=${userId}`,
+      sql`select u.id,u.display_name as name,floor(extract(epoch from (clock_timestamp()-u.created_at))/86400)::int as "ageDays",(u.disabled_at is null and u.anonymised_at is null and u.email_verified_at is not null) as active,(p.id is not null) as "profileExists",(u.profile_completed_at is not null) as "profileComplete",(p.handle is not null and p.confirmed_at is not null) as "confirmedHandle",coalesce(p.version,0) as "profileVersion",(select count(distinct rr.match_id)::int from result_revisions rr join matches m on m.id=rr.match_id join tournaments t on t.id=rr.tournament_id join result_scores s on s.result_revision_id=rr.id join match_participants mp on mp.id=s.participant_id where t.game_id=${gameId} and t.category in (${categories}) and rr.state='verified' and m.state<>'cancelled' and m.started_at is not null and s.outcome in ('win','loss','draw','placed') and exists(select 1 from match_lineups l join roster_players rp on rp.id=l.roster_player_id where l.participant_id=mp.id and rp.user_id=u.id)) as "verifiedMatches",(select count(distinct rr.match_id)::int from result_revisions rr join matches m on m.id=rr.match_id join tournaments t on t.id=rr.tournament_id join result_scores s on s.result_revision_id=rr.id join match_participants mp on mp.id=s.participant_id where t.game_id=${gameId} and t.category in (${categories}) and rr.state='verified' and rr.verified_at>=clock_timestamp()-make_interval(days=>${r.activeWithinDays}) and m.state<>'cancelled' and m.started_at is not null and s.outcome in ('win','loss','draw','placed') and exists(select 1 from match_lineups l join roster_players rp on rp.id=l.roster_player_id where l.participant_id=mp.id and rp.user_id=u.id)) as "recentMatches",exists(select 1 from suspensions s where s.user_id=u.id and s.revoked_at is null and s.starts_at<=clock_timestamp() and (s.ends_at is null or s.ends_at>clock_timestamp()) and (s.game_id=${gameId} or (s.game_id is null and s.tournament_id is null) or s.tournament_id=${tournamentId ?? null}::uuid)) as suspended from users u left join player_game_profiles p on p.user_id=u.id and p.game_id=${gameId} where u.id=${userId}`,
     );
     if (!data.rows[0])
       throw new ConflictException('Roster member is unavailable');
@@ -571,7 +571,7 @@ export class EligibilityService {
       const result =
         r.qualifierMode === 'participated'
           ? await tx.execute(
-              sql`select 1 from result_revisions rr join matches m on m.id=rr.match_id join result_scores sc on sc.result_revision_id=rr.id join match_participants mp on mp.id=sc.participant_id join entries e on e.id=mp.entry_id where rr.tournament_id=${id} and rr.state='verified' and m.state<>'cancelled' and sc.outcome in ('win','loss','draw','placed') and (${teamId ?? null}::uuid is not null and e.team_id=${teamId ?? null}::uuid or ${userId ?? null}::uuid is not null and exists(select 1 from match_lineups l join roster_players rp on rp.id=l.roster_player_id where l.participant_id=mp.id and rp.user_id=${userId ?? null}::uuid)) limit 1`,
+              sql`select 1 from result_revisions rr join matches m on m.id=rr.match_id join result_scores sc on sc.result_revision_id=rr.id join match_participants mp on mp.id=sc.participant_id join entries e on e.id=mp.entry_id where rr.tournament_id=${id} and rr.state='verified' and m.state<>'cancelled' and m.started_at is not null and sc.outcome in ('win','loss','draw','placed') and (${teamId ?? null}::uuid is not null and e.team_id=${teamId ?? null}::uuid or ${userId ?? null}::uuid is not null and exists(select 1 from match_lineups l join roster_players rp on rp.id=l.roster_player_id where l.participant_id=mp.id and rp.user_id=${userId ?? null}::uuid)) limit 1`,
             )
           : await tx.execute(
               sql`select 1 from standing_snapshots ss join standing_rows sr on sr.snapshot_id=ss.id join entries e on e.id=sr.entry_id where ss.tournament_id=${id} and ss.published_at is not null and ss.superseded_at is null and sr.progression='qualified' and exists(select 1 from standing_sources z join result_revisions rr on rr.id=z.result_revision_id where z.snapshot_id=ss.id and rr.state='verified') and (${teamId ?? null}::uuid is not null and e.team_id=${teamId ?? null}::uuid or ${userId ?? null}::uuid is not null and exists(select 1 from roster_snapshots rs join roster_players rp on rp.roster_id=rs.id where rs.entry_id=e.id and rs.locked_at is not null and rp.user_id=${userId ?? null}::uuid)) limit 1`,
@@ -1342,6 +1342,24 @@ export class EligibilityService {
           .update(eligibilityEvaluations)
           .set({ expiresAt: new Date() })
           .where(eq(eligibilityEvaluations.teamId, team.id));
+        const recipients = (
+          await tx.execute<{ id: string }>(
+            sql`select owner_id as id from teams where id=${team.id} union select user_id as id from team_members where team_id=${team.id} and left_at is null`,
+          )
+        ).rows;
+        for (const person of recipients)
+          await tx
+            .insert(notifications)
+            .values({
+              userId: person.id,
+              gameId: team.gameId,
+              teamId: team.id,
+              type: 'eligibility.updated',
+              payload: { teamId: team.id },
+              essential: false,
+              dedupeKey: `eligibility:${changeId}:${team.id}`,
+            })
+            .onConflictDoNothing();
         const active = await tx
           .select({ id: entries.id, tournamentId: entries.tournamentId })
           .from(entries)

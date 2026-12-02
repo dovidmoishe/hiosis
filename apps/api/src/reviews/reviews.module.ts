@@ -1,3 +1,4 @@
+import { ResultsModule } from '../results/results.module';
 import {
   Module,
   Controller,
@@ -11,6 +12,7 @@ import {
   HttpCode,
 } from '@nestjs/common';
 import {
+  IsBoolean,
   IsUUID,
   IsOptional,
   IsString,
@@ -49,6 +51,11 @@ class ClaimDto {
 }
 class DiscardDto extends ClaimDto {
   @IsUUID() resultId!: string;
+}
+class ApplyDto extends ClaimDto {
+  @Matches(/^[a-f0-9]{64}$/) fingerprint!: string;
+  @IsUUID() resultId!: string;
+  @IsBoolean() replayDownstream!: boolean;
 }
 class RuleDto extends ClaimDto {
   @Matches(/^[a-f0-9]{64}$/) fingerprint!: string;
@@ -114,6 +121,12 @@ class ReviewsController {
   ) {
     return this.service.claim(principal(r), b);
   }
+  @Post('apply') @HttpCode(200) @UseGuards(PrincipalGuard) apply(
+    @Req() r: PrincipalRequest,
+    @Body() b: ApplyDto,
+  ) {
+    return this.service.applyCorrection(principal(r), b);
+  }
   @Post('discard') @HttpCode(200) @UseGuards(PrincipalGuard) discard(
     @Req() r: PrincipalRequest,
     @Body() b: DiscardDto,
@@ -134,7 +147,13 @@ class ReviewsController {
   }
 }
 @Module({
-  imports: [DatabaseModule, AdminModule, AccessModule, EligibilityModule],
+  imports: [
+    DatabaseModule,
+    AdminModule,
+    AccessModule,
+    EligibilityModule,
+    ResultsModule,
+  ],
   controllers: [ReviewsController],
   providers: [ReviewsService, PrincipalGuard],
 })

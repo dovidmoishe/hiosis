@@ -76,6 +76,38 @@ export class PublicService {
       return false;
     }
   }
+  async season(id: string) {
+    const [season] = await this.database.db
+      .select({
+        id: s.seasons.id,
+        name: s.seasons.name,
+        gameId: s.games.id,
+        gameName: s.games.name,
+        startsAt: s.seasons.startsAt,
+        endsAt: s.seasons.endsAt,
+        archivedAt: s.seasons.archivedAt,
+      })
+      .from(s.seasons)
+      .innerJoin(s.games, eq(s.games.id, s.seasons.gameId))
+      .where(eq(s.seasons.id, id));
+    if (!season) throw new NotFoundException('Season not found');
+    const events = (
+      await this.database.db.execute<{ id: string }>(
+        sql`select t.id from tournaments t join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id where t.season_id=${id} and t.category='official' and ${publicEventVisible} order by t.starts_at,t.id limit 100`,
+      )
+    ).rows;
+    if (!events.length)
+      throw new NotFoundException('Published season not found');
+    const competitions = [] as {
+      event: PublicEvent;
+      standings: Awaited<ReturnType<PublicService['standings']>>;
+    }[];
+    for (const event of events) {
+      const data = await this.event(event.id);
+      competitions.push({ event: data.event, standings: data.standings });
+    }
+    return { season, competitions };
+  }
   async discover(i: PublicFilters = {}, limit = 12) {
     const live = sql`${this.broadcastConfigured()} and exists(select 1 from matches m join stream_sessions ss on ss.match_id=m.id where m.tournament_id=t.id and ${publicLiveStream})`;
     const status =

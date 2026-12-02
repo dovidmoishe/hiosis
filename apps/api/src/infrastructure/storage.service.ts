@@ -16,7 +16,8 @@ import {
 import { mkdir, writeFile, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { STAFF_LOCK } from '../admin/staff.service';
 import { appConfig } from '../../lib/config';
 import { DatabaseService } from '../../lib/db/database.service';
 import { mediaObjects } from '../../lib/db/schema';
@@ -168,5 +169,47 @@ export class StorageService implements OnModuleInit {
       }
     }
     return { bytes, contentType: record.contentType };
+  }
+  async purgeExpiredAudit(): Promise<number> {
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      const candidates = (
+        await tx.execute<{ id: string; storageKey: string }>(
+          sql`select mo.id,mo.storage_key as "storageKey" from media_objects mo where mo.retention_class='staff_audit' and mo.deleted_at is null and not exists(select 1 from audit_materials am join result_revisions rr on rr.id=am.result_revision_id join tournaments t on t.id=rr.tournament_id where am.media_object_id=mo.id and (t.closed_at is null or t.closed_at>clock_timestamp()-interval '30 days' or exists(select 1 from disputes d where d.tournament_id=t.id and d.state in ('open','under_review','escalated')))) and ((exists(select 1 from audit_materials am where am.media_object_id=mo.id)) or mo.created_at<clock_timestamp()-interval '30 days') order by mo.id for update of mo skip locked limit 5`,
+        )
+      ).rows;
+      for (const item of candidates) {
+        if (!/^[0-9a-f-]{36}$/.test(item.storageKey))
+          throw new Error('Invalid retained media key');
+        if (this.s3)
+          await this.s3.send(
+            new DeleteObjectCommand({
+              Bucket: this.config.storageBucket,
+              Key: item.storageKey,
+            }),
+            { abortSignal: AbortSignal.timeout(5000) },
+          );
+        else
+          try {
+            await unlink(join(this.config.storageDirectory, item.storageKey));
+          } catch (e: unknown) {
+            if (!(
+              e &&
+              typeof e === 'object' &&
+              'code' in e &&
+              e.code === 'ENOENT'
+            ))
+              throw e;
+          }
+        await tx
+          .update(mediaObjects)
+          .set({ deletedAt: new Date() })
+          .where(eq(mediaObjects.id, item.id));
+        await tx.execute(
+          sql`insert into audit_events(actor_kind,action,resource_type,resource_id,request_id,reason) values('system','media.retention_expired','media',${item.id},${randomUUID()},'Thirty-day private audit retention elapsed without a competition dispute hold')`,
+        );
+      }
+      return candidates.length;
+    });
   }
 }

@@ -194,7 +194,12 @@ export class CompetitionsService {
       !Array.isArray(v.placementPoints) ||
       v.placementPoints.length > 100 ||
       v.placementPoints.some(
-        (x) => typeof x !== 'number' || !Number.isFinite(x) || x < 0,
+        (x) =>
+          typeof x !== 'number' ||
+          !Number.isFinite(x) ||
+          x < 0 ||
+          x > 1000000000 ||
+          !/^\d{1,10}(\.\d{1,6})?$/.test(String(x)),
       ) ||
       typeof v.disqualificationRule !== 'string' ||
       v.disqualificationRule.length < 8 ||
@@ -204,7 +209,10 @@ export class CompetitionsService {
       v.issuerName.length > 80 ||
       !Array.isArray(v.achievementTypes) ||
       v.achievementTypes.some(
-        (x) => !['placement', 'qualification', 'champion'].includes(x),
+        (x) =>
+          !['placement', 'qualification', 'participation', 'champion'].includes(
+            x,
+          ),
       )
     )
       throw new BadRequestException('Invalid competition rules');
@@ -429,13 +437,23 @@ export class CompetitionsService {
       } catch {
         /* scoped */
       }
+    let canLateOverride = false;
+    try {
+      await this.database.db.transaction((tx) => this.platform(a, tx));
+      canLateOverride = true;
+    } catch (e) {
+      if (!(e instanceof ForbiddenException)) throw e;
+    }
     return {
       items,
-      seasons: await this.database.db
-        .select()
-        .from(s.seasons)
-        .orderBy(desc(s.seasons.createdAt))
-        .limit(100),
+      canLateOverride,
+      seasons: canLateOverride
+        ? await this.database.db
+            .select()
+            .from(s.seasons)
+            .orderBy(desc(s.seasons.createdAt))
+            .limit(100)
+        : [],
     };
   }
   async manage(a: Principal, id: string) {
@@ -500,12 +518,13 @@ export class CompetitionsService {
         state = 'published';
       } else if (i.action === 'open') {
         if (
-          e.state !== 'published' ||
+          !['published', 'registration_closed'].includes(e.state) ||
           now < e.registrationOpensAt ||
           now >= e.registrationClosesAt
         )
           throw new ConflictException('Outside registration window');
         state = 'registration_open';
+        changes.registrationClosedAt = null;
       } else if (i.action === 'close') {
         if (!['published', 'registration_open'].includes(e.state))
           throw new ConflictException('Cannot close registration');
@@ -589,14 +608,54 @@ export class CompetitionsService {
             .where(eq(s.rosterSnapshots.id, rosterId));
         state = 'participants_locked';
       } else if (i.action === 'cancel') {
-        if (
-          ['completed', 'archived', 'cancelled', 'in_progress'].includes(
-            e.state,
-          )
-        )
+        if (['completed', 'archived', 'cancelled'].includes(e.state))
           throw new ConflictException('Cannot cancel this competition state');
+        if (e.state === 'in_progress') await this.platform(a, tx);
+        const unresolvedOperations = await tx.execute(
+          sql`select 1 where exists(select 1 from disputes where tournament_id=${e.id} and state in ('open','under_review','escalated')) or exists(select 1 from stream_sessions ss join matches m on m.id=ss.match_id where m.tournament_id=${e.id} and ss.state in ('ready','live','interrupted'))`,
+        );
+        if (unresolvedOperations.rows.length)
+          throw new ConflictException(
+            'Resolve open reviews and stop active broadcasts before cancelling the event',
+          );
         state = 'cancelled';
         changes.closedAt = now;
+        await tx
+          .update(s.matches)
+          .set({
+            state: 'cancelled',
+            cancellationReason: reason,
+            version: sql`${s.matches.version}+1`,
+          })
+          .where(
+            and(
+              eq(s.matches.tournamentId, e.id),
+              sql`${s.matches.state} not in ('completed','cancelled')`,
+            ),
+          );
+        await tx
+          .update(s.stages)
+          .set({ state: 'cancelled', version: sql`${s.stages.version}+1` })
+          .where(
+            and(
+              eq(s.stages.tournamentId, e.id),
+              sql`${s.stages.state}<>'completed'`,
+            ),
+          );
+        await tx
+          .update(s.applications)
+          .set({
+            state: 'withdrawn',
+            decisionReason: reason,
+            version: sql`${s.applications.version}+1`,
+          })
+          .where(
+            and(
+              eq(s.applications.tournamentId, e.id),
+              sql`${s.applications.state} in ('submitted','under_review','waitlisted')`,
+            ),
+          );
+
         await tx
           .update(s.entries)
           .set({ releasedAt: now, releaseReason: reason })
@@ -622,6 +681,10 @@ export class CompetitionsService {
       } else
         throw new BadRequestException(
           'Unsupported lifecycle action; scheduling and verified completion belong to their owning phases',
+        );
+      if (['publish', 'open'].includes(i.action))
+        await tx.execute(
+          sql`insert into notifications(user_id,game_id,tournament_id,type,payload,essential,dedupe_key) select p.user_id,${e.gameId},${e.id},${i.action === 'publish' ? 'competition.published' : 'competition.registration_open'},'{}'::jsonb,false,${`event:${e.id}:${i.action}:${e.version + 1}`} from player_game_profiles p join users u on u.id=p.user_id where p.game_id=${e.gameId} and u.disabled_at is null and u.anonymised_at is null on conflict do nothing`,
         );
       await tx
         .update(s.tournaments)
@@ -818,6 +881,47 @@ export class CompetitionsService {
         await this.expire(tx, event.id, await this.clock(tx));
       });
   }
+  async closeDueRegistration() {
+    const due = (
+      await this.database.db.execute<{ id: string }>(
+        sql`select id from tournaments where state in ('published','registration_open') and registration_closes_at<=clock_timestamp() order by registration_closes_at,id limit 100`,
+      )
+    ).rows;
+    for (const item of due)
+      await this.database.db.transaction(async (tx) => {
+        await tx.execute(STAFF_LOCK);
+        const event = await this.lock(tx, item.id);
+        const now = await this.clock(tx);
+        if (
+          !['published', 'registration_open'].includes(event.state) ||
+          event.registrationClosesAt > now
+        )
+          return;
+        await tx
+          .update(s.tournaments)
+          .set({
+            state: 'registration_closed',
+            registrationClosedAt: now,
+            version: event.version + 1,
+          })
+          .where(eq(s.tournaments.id, event.id));
+        await tx.insert(s.auditEvents).values({
+          actorKind: 'system',
+          resourceType: 'tournament',
+          resourceId: event.id,
+          tournamentId: event.id,
+          action: 'competition.deadline_closed',
+          requestId: randomUUID(),
+          reason: 'The published server-time application deadline elapsed',
+        });
+        await this.notify(
+          tx,
+          event,
+          'registration_closed',
+          'The published application window has closed; timely applications remain available for staff review',
+        );
+      });
+  }
   async admission(
     a: Principal,
     i: {
@@ -891,6 +995,10 @@ export class CompetitionsService {
           tx,
         );
       if (['withdraw', 'reject', 'revoke'].includes(i.action)) {
+        if (['withdrawn', 'rejected'].includes(app.state))
+          throw new ConflictException(
+            'This application decision is already final',
+          );
         if (i.action === 'revoke' && app.state !== 'accepted')
           throw new ConflictException('Entry is not accepted');
         if (i.action === 'reject' && app.state === 'accepted')
@@ -1009,6 +1117,7 @@ export class CompetitionsService {
               and(
                 eq(s.waitingListEntries.tournamentId, e.id),
                 isNull(s.waitingListEntries.removedAt),
+                sql`not exists(select 1 from waiting_list_offers o where o.waiting_list_entry_id=${s.waitingListEntries.id} and o.state='pending')`,
               ),
             )
             .orderBy(s.waitingListEntries.position)
@@ -1108,6 +1217,22 @@ export class CompetitionsService {
             .where(eq(s.waitingListEntries.applicationId, app.id));
         }
       } else throw new BadRequestException('Unknown admission action');
+      if (['accept', 'offer', 'offer_accept'].includes(i.action)) {
+        const occupied = Number(
+          (
+            await tx.execute<{ n: string }>(
+              sql`select (select count(*) from entries where tournament_id=${e.id} and released_at is null)+(select count(*) from waiting_list_offers where tournament_id=${e.id} and state='pending' and expires_at>clock_timestamp()) as n`,
+            )
+          ).rows[0].n,
+        );
+        if (occupied >= e.capacity)
+          await this.notify(
+            tx,
+            e,
+            'capacity_reached',
+            'All available participant places are accepted or reserved.',
+          );
+      }
       await this.log(tx, a, e.id, i.action, reason, {
         applicationId: app.id,
         offerId: offer?.id,

@@ -369,7 +369,7 @@ export class TeamsService {
     const fields = {
       id: teamMembers.id,
       userId: users.id,
-      name: users.displayName,
+      name: sql<string>`case when ${users.anonymisedAt} is not null or ${users.disabledAt} is not null then 'Former player' else ${users.displayName} end`,
       joinedAt: teamMembers.joinedAt,
       leftAt: teamMembers.leftAt,
     };

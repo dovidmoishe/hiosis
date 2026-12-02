@@ -1,3 +1,4 @@
+import { ResultsService } from '../results/results.service';
 import {
   Injectable,
   BadRequestException,
@@ -31,6 +32,7 @@ export class ReviewsService {
     private readonly access: AccessService,
     private readonly governance: GovernanceService,
     private readonly eligibility: EligibilityService,
+    private readonly results: ResultsService,
   ) {}
   private reason(v: string) {
     if (v.trim().length < 8 || v.length > 500)
@@ -188,16 +190,85 @@ export class ReviewsService {
       .select()
       .from(s.matches)
       .where(eq(s.matches.id, review.matchId));
-    const descendants = (
+    const stageRecords = await tx
+      .select()
+      .from(s.stages)
+      .where(eq(s.stages.tournamentId, review.tournamentId));
+    const ties = Object.assign(
+      {},
+      ...stageRecords.map(
+        (st) =>
+          (st.configuration.tiebreaks as
+            Record<string, string[]> | undefined) ?? {},
+      ),
+    ) as Record<string, string[]>;
+    const canonicalId =
+      Object.entries(ties).find(([, ids]) => ids.includes(match.id))?.[0] ??
+      match.id;
+    const [canonical] = await tx
+      .select()
+      .from(s.matches)
+      .where(eq(s.matches.id, canonicalId));
+    if (!canonical || canonical.tournamentId !== match.tournamentId)
+      throw new ConflictException('The recorded tiebreak source is invalid');
+    const stage = stageRecords.find((st) => st.id === canonical.stageId)!;
+    const plan = stage.configuration.plan as
+      { ordinal: number; round: number; heat: number }[] | undefined;
+    const position = plan?.find((p) => p.ordinal === canonical.ordinal);
+    const seriesOrdinals = position
+      ? plan!
+          .filter((p) => p.round === position.round && p.heat === position.heat)
+          .map((p) => p.ordinal)
+      : [canonical.ordinal];
+    const series = await tx
+      .select({ id: s.matches.id })
+      .from(s.matches)
+      .where(
+        and(
+          eq(s.matches.stageId, stage.id),
+          inArray(s.matches.ordinal, seriesOrdinals),
+          sql`${s.matches.state}<>'cancelled'`,
+        ),
+      );
+    const bases = series.length ? series.map((m) => m.id) : [canonical.id];
+    let descendants = (
       await tx.execute<{
         id: string;
         state: string;
         version: number;
         startedAt: string | null;
       }>(
-        sql`with recursive affected(id) as (select match_id from draw_slots where source_match_id=${match.id} union select ds.match_id from draw_slots ds join affected a on a.id=ds.source_match_id) select m.id,m.state,m.version,m.started_at as "startedAt" from matches m join affected a on a.id=m.id order by m.id`,
+        sql`with recursive affected(id) as (select match_id from draw_slots where source_match_id in (${sql.join(
+          bases.map((id) => sql`${id}`),
+          sql`,`,
+        )}) union select ds.match_id from draw_slots ds join affected a on a.id=ds.source_match_id) select m.id,m.state,m.version,m.started_at as "startedAt" from matches m join affected a on a.id=m.id where m.state<>'cancelled' order by m.id`,
       )
     ).rows;
+    const affected = new Set([...bases, ...descendants.map((m) => m.id)]);
+    const tieIds = Object.entries(ties)
+      .filter(([anchor]) => affected.has(anchor))
+      .flatMap(([, ids]) => ids)
+      .filter((id) => id !== match.id);
+    if (tieIds.length) {
+      const supplemental = (
+        await tx.execute<{
+          id: string;
+          state: string;
+          version: number;
+          startedAt: string | null;
+        }>(
+          sql`select id,state,version,started_at as "startedAt" from matches where tournament_id=${review.tournamentId} and id in (${sql.join(
+            tieIds.map((id) => sql`${id}`),
+            sql`,`,
+          )}) and state<>'cancelled' order by id`,
+        )
+      ).rows;
+      descendants = [
+        ...new Map(
+          [...descendants, ...supplemental].map((m) => [m.id, m]),
+        ).values(),
+      ].sort((x, y) => x.id.localeCompare(y.id));
+    }
     const standings = (
       await tx.execute(
         sql`select ss.id,ss.revision,ss.final,ss.superseded_at as "supersededAt" from standing_snapshots ss join standing_sources src on src.snapshot_id=ss.id where src.result_revision_id=${review.resultRevisionId} order by ss.id`,
@@ -211,7 +282,12 @@ export class ReviewsService {
         supersededAt: s.progressionEvents.supersededAt,
       })
       .from(s.progressionEvents)
-      .where(eq(s.progressionEvents.sourceResultId, review.resultRevisionId))
+      .where(
+        sql`${s.progressionEvents.sourceResultId} in (select id from result_revisions where match_id in (${sql.join(
+          [...new Set([...bases, match.id, ...tieIds])].map((id) => sql`${id}`),
+          sql`,`,
+        )}))`,
+      )
       .orderBy(s.progressionEvents.id);
     const awards = (
       await tx.execute(
@@ -244,8 +320,7 @@ export class ReviewsService {
         .update(JSON.stringify(data))
         .digest('hex'),
       requiresExplicitRuling: descendants.some((m) => m.startedAt),
-      publicationBlocked:
-        'P13/P14 verification and deterministic standings/progression rebuild integration is required before applying corrected official outcomes',
+      publicationBlocked: null,
     };
   }
   async preview(a: Principal, id: string) {
@@ -574,11 +649,220 @@ export class ReviewsService {
         resultId: result.id,
         state: 'draft',
         officialSourceUnchanged: true,
-        publicationBlocked:
-          'P13/P14 verification and rebuild integration is not implemented',
+        publicationBlocked: null,
       };
     });
   }
+
+  async applyCorrection(
+    a: Principal,
+    i: {
+      id: string;
+      version: number;
+      fingerprint: string;
+      resultId: string;
+      reason: string;
+      replayDownstream: boolean;
+    },
+  ) {
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      const [c] = await tx
+        .select()
+        .from(s.disputes)
+        .where(eq(s.disputes.id, i.id));
+      if (!c) throw new NotFoundException('Review not found');
+      await this.governance.matchPermission(
+        a,
+        c.matchId,
+        'resolve_dispute',
+        tx,
+      );
+      await this.governance.matchPermission(a, c.matchId, 'verify', tx);
+      const { match, event } = await this.lock(tx, c.matchId);
+      if (
+        c.assignedReviewerId !== a.userId ||
+        c.version !== i.version ||
+        !['under_review', 'escalated'].includes(c.state)
+      )
+        throw new ConflictException('Reload your assigned review');
+      const impact = await this.impact(tx, c);
+      if (impact.fingerprint !== i.fingerprint)
+        throw new ConflictException('Impact changed; preview again');
+      if (impact.descendants.length && !i.replayDownstream)
+        throw new ConflictException(
+          'Explicitly approve replacement replays for every affected downstream match',
+        );
+      const activeStreams = await tx.execute(
+        sql`select 1 from stream_sessions where match_id in (${sql.join(
+          [match.id, ...impact.descendants.map((m) => m.id)].map(
+            (id) => sql`${id}`,
+          ),
+          sql`,`,
+        )}) and state in ('ready','live','interrupted') limit 1`,
+      );
+      if (activeStreams.rows.length)
+        throw new ConflictException(
+          'Stop competition broadcasts before applying a correction',
+        );
+      const [draft] = await tx
+        .select()
+        .from(s.resultRevisions)
+        .where(
+          and(
+            eq(s.resultRevisions.id, i.resultId),
+            eq(s.resultRevisions.matchId, c.matchId),
+          ),
+        );
+      if (
+        !draft ||
+        draft.state !== 'draft' ||
+        draft.observationBasis !== 'staff_correction'
+      )
+        throw new ConflictException('Select an unpublished correction draft');
+      if (draft.enteredBy === a.userId)
+        throw new ForbiddenException(
+          'An independent verifier must publish the correction',
+        );
+      await this.results.validateRevision(tx, draft);
+      const [hold] = await tx
+        .select()
+        .from(s.auditEvents)
+        .where(
+          and(
+            eq(s.auditEvents.resourceId, c.id),
+            eq(s.auditEvents.action, 'review.claimed'),
+          ),
+        )
+        .orderBy(desc(s.auditEvents.createdAt))
+        .limit(1);
+      const held = hold?.after;
+      if (!held) throw new ConflictException('Review hold evidence is missing');
+      const [stage] = await tx
+        .select()
+        .from(s.stages)
+        .where(eq(s.stages.id, match.stageId));
+      if (
+        stage.version !== held.stageHeldVersion ||
+        match.version !== held.sourceHeldVersion
+      )
+        throw new ConflictException(
+          'Review hold changed; reconcile it before publishing',
+        );
+      const others = await tx
+        .select()
+        .from(s.disputes)
+        .where(
+          and(
+            eq(s.disputes.tournamentId, event.id),
+            sql`${s.disputes.id}<>${c.id} and ${s.disputes.state} in ('open','under_review','escalated')`,
+          ),
+        );
+      if (others.length)
+        throw new ConflictException(
+          'Resolve overlapping competition reviews first',
+        );
+      await tx
+        .update(s.stages)
+        .set({ state: 'in_progress', version: stage.version + 1 })
+        .where(eq(s.stages.id, stage.id));
+      const replays = await this.results.replayDescendants(
+        tx,
+        a,
+        event.id,
+        impact.descendants.map((m) => m.id),
+        this.reason(i.reason),
+      );
+      await tx
+        .update(s.resultRevisions)
+        .set({
+          state: 'superseded',
+          version: sql`${s.resultRevisions.version}+1`,
+        })
+        .where(
+          and(
+            eq(s.resultRevisions.id, c.resultRevisionId!),
+            eq(s.resultRevisions.state, 'verified'),
+          ),
+        );
+      await tx
+        .update(s.resultRevisions)
+        .set({
+          state: 'verified',
+          verifiedBy: a.userId,
+          verifiedAt: new Date(),
+          version: draft.version + 1,
+        })
+        .where(eq(s.resultRevisions.id, draft.id));
+      await tx
+        .update(s.matches)
+        .set({ state: 'completed', version: match.version + 1 })
+        .where(eq(s.matches.id, match.id));
+      await tx
+        .update(s.progressionEvents)
+        .set({ supersededAt: new Date() })
+        .where(
+          and(
+            eq(s.progressionEvents.tournamentId, event.id),
+            sql`${s.progressionEvents.sourceResultId} in (select id from result_revisions where tournament_id=${event.id} and state='superseded')`,
+          ),
+        );
+      await tx
+        .update(s.achievements)
+        .set({ revokedAt: new Date(), correctionReason: this.reason(i.reason) })
+        .where(
+          and(
+            eq(s.achievements.tournamentId, event.id),
+            sql`${s.achievements.revokedAt} is null`,
+          ),
+        );
+      await tx
+        .update(s.tournaments)
+        .set({
+          state: 'in_progress',
+          closedAt: null,
+          version: event.version + 1,
+        })
+        .where(eq(s.tournaments.id, event.id));
+      if (event.seasonId)
+        await tx
+          .update(s.seasons)
+          .set({ archivedAt: null })
+          .where(eq(s.seasons.id, event.seasonId));
+      const [last] = await tx
+        .select()
+        .from(s.disputeRulings)
+        .where(eq(s.disputeRulings.disputeId, c.id))
+        .orderBy(desc(s.disputeRulings.revision))
+        .limit(1);
+      await tx.insert(s.disputeRulings).values({
+        disputeId: c.id,
+        revision: (last?.revision ?? 0) + 1,
+        ruledBy: a.userId,
+        ruling: { decision: 'corrected', resultId: draft.id, replays },
+        downstreamImpact: impact,
+        reason: this.reason(i.reason),
+      });
+      await tx
+        .update(s.disputes)
+        .set({ state: 'resolved', version: c.version + 1 })
+        .where(eq(s.disputes.id, c.id));
+      await this.results.rebuild(tx, a, event.id);
+      await this.eligibility.recordFactsChange(tx, `correction:${draft.id}`, {
+        matchId: match.id,
+        reason:
+          'An independently verified correction changed official outcomes',
+      });
+      await this.notice(tx, match.id, 'review.corrected', c.id);
+      await this.log(tx, a, c.id, 'correction_published', i.reason, {
+        sourceResultId: c.resultRevisionId,
+        resultId: draft.id,
+        replays,
+      });
+      return { state: 'resolved', resultId: draft.id, replays };
+    });
+  }
+
   async discard(
     a: Principal,
     i: { id: string; version: number; resultId: string; reason: string },

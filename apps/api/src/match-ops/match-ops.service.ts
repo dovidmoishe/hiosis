@@ -781,7 +781,7 @@ export class MatchOpsService {
           'Schedule overlaps a team, player, staff member or production resource',
         );
       const sources = await tx.execute<{ scheduledEndAt: string | null }>(
-        sql`select x.scheduled_end_at as "scheduledEndAt" from draw_slots d join matches source on source.id=d.source_match_id join stages st on st.id=source.stage_id join rule_versions rv on rv.id=st.rule_version_id join matches x on x.stage_id=source.stage_id and x.ordinal between source.ordinal-coalesce((rv.rules->>'matchesPerStage')::int,1)+1 and source.ordinal join draw_revisions r on r.id=d.draw_revision_id where d.match_id=${m.id} and r.published_at is not null and r.superseded_at is null`,
+        sql`select x.scheduled_end_at as "scheduledEndAt" from draw_slots d join matches source on source.id=d.source_match_id join stages st on st.id=source.stage_id join rule_versions rv on rv.id=st.rule_version_id join matches x on x.stage_id=source.stage_id and x.ordinal between source.ordinal-coalesce((rv.rules->>'matchesPerStage')::int,1)+1 and source.ordinal join draw_revisions r on r.id=d.draw_revision_id where d.match_id=${m.id} and r.published_at is not null and r.superseded_at is null and not exists(select 1 from result_revisions bye where bye.match_id=x.id and bye.state='verified' and bye.observation_basis='staff_bye')`,
       );
       if (
         sources.rows.some(

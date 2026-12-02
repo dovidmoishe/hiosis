@@ -37,6 +37,9 @@ class DiscoveryDto {
 @Controller('public')
 class PublicController {
   constructor(private readonly service: PublicService) {}
+  @Get('seasons/:id') season(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.service.season(id);
+  }
   @Get('tournaments') discover(@Query() q: DiscoveryDto) {
     return this.service.discover(q);
   }
