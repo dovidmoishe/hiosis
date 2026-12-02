@@ -1,6 +1,6 @@
 # Reviews and spectator delivery
 
-The match operations page links to `/reviews` and `/broadcast`. Public discovery is `/tournaments`; canonical watch pages are `/matches/:matchId`, with `/broadcast/watch/:matchId` retained as an alias. See PUBLIC_COMPETITIONS.md for public context and verified-final consumers; actual P14 producer/P16 provider acceptance remains open. Gameplay and observation still happen in external staff tools. No game integration, user screenshot dependency or automatic scoring is introduced.
+The match operations page links to `/reviews` and `/broadcast`. Public discovery is `/tournaments`; canonical watch pages are `/matches/:matchId`, with `/broadcast/watch/:matchId` retained as an alias. See PUBLIC_COMPETITIONS.md for public context and verified-final consumers; verified producers are implemented and actual P16 provider acceptance remains open. Gameplay and observation still happen in external staff tools. No game integration, user screenshot dependency or automatic scoring is introduced.
 
 ## Review desk
 
@@ -8,11 +8,11 @@ Team managers can appeal a participating team's current verified result until `v
 
 Only one review can hold a competition at a time. Claiming a case snapshots the impact, pauses its source stage, marks the source disputed and places unstarted dependent matches under review. Scheduling and starting paused stages are denied. Already played dependent matches keep their participants, times and state. Impact previews include result revisions, downstream matches, linked standings, progression and awards. SHA-256 fingerprints and case/match/stage versions reject stale decisions; these fingerprints are concurrency checks, not on-chain records.
 
-The assigned reviewer can uphold the existing result, escalate, or require a correction with a reason. Uphold restores only unchanged holds and never overwrites an intervening match/stage change. Escalation retains the hold. Rulings, case actions and affected-team/staff notification records are persisted. Channel delivery remains P18.
+The assigned reviewer can uphold the existing result, escalate, or require a correction with a reason. Uphold restores only unchanged holds and never overwrites an intervening match/stage change. Escalation retains the hold. Rulings, case actions and affected-team/staff notification records are persisted. The private inbox and channel retry processor are implemented; actual email/provider acceptance remains open.
 
 Assigned auditors can write a new correction draft with one score per recorded participant, a written observation and a reason. Drafts preserve the current verified revision. They can also reject an unpublished correction draft with a reason; this retains its history. Review-only draft editors do not publish official results.
 
-**Dependency gate:** P13 result entry/finalisation and P14 deterministic standings/progression are still planned. Correction publication, verified replacement outcomes, recomputation, award correction and integration with actual progression producers are unavailable. Do not manually change official result rows to circumvent this gate. The local consumer tests explicitly seed historical verified fixtures; they do not establish the P13/P14 journey or complete P15.
+**Correction publication:** Assigned independent reviewers can apply auditor correction revisions using a fresh impact fingerprint and an explicit downstream replay decision. Source history remains, obsolete supplemental tiebreaks are voided, played dependants receive fresh replay IDs, standings/progression rebuild and overturned awards are revoked atomically. See MVP_WORKFLOWS.md. Historical-fixture consumer tests remain useful; the added native P13/P14 and `smoke:mvp` journeys exercise actual producers. Real identity/observation/provider acceptance remains open.
 
 ## Replace an unstarted draw
 

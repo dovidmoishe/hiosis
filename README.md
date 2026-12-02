@@ -36,7 +36,7 @@ The GitHub Actions workflow runs the checks against PostgreSQL 17, applies migra
 
 `pnpm build` creates `apps/api/dist/` and `apps/web/.next/`. The API build preserves `src/` and `lib/` under `dist/`, packages SQL/Drizzle metadata, and runs with `pnpm --filter @immortalz/api start:prod`. Apply compiled migrations separately using `pnpm --filter @immortalz/api db:migrate:prod`; startup never pushes or migrates the schema.
 
-Run jobs with `pnpm --filter @immortalz/api worker` locally or `worker:prod` for the compiled process. The worker supplies `system.noop` and the eligibility fact-change handler `eligibility.recheck`; email, broadcast, and on-chain handlers are registered by their later owning features. Jobs use leases, bounded retries and unique effect keys. Handlers must reconcile provider timeouts and use provider deduplication; a database lease alone does not guarantee exactly-once external delivery.
+Run jobs with `pnpm --filter @immortalz/api worker` locally or `worker:prod` for the compiled process. The worker processes eligibility fact changes, priority broadcast shutdown, registration/offer expiry, notification delivery/reminders, inactivity checks and private audit-media retention. On-chain publication remains deferred. Jobs use leases, bounded retries and unique effect keys. Handlers must reconcile provider timeouts and use provider deduplication; a database lease alone does not guarantee exactly-once external delivery.
 
 Production requires `NODE_ENV=production`, an HTTPS `WEB_ORIGIN`, private `STORAGE_DRIVER=s3`, `STORAGE_BUCKET`, `STORAGE_REGION`, optional HTTPS `STORAGE_ENDPOINT`, a certificate-verified PostgreSQL URL, and appropriate server IAM permissions. The bucket must block public ACLs/policies and report a non-public bucket policy; startup checks that configuration. Runtime principals and storage grants come from server identity adapters, not client headers.
 
@@ -46,7 +46,7 @@ Liveness is `/api/v1/health/live`; readiness checks PostgreSQL. API errors inclu
 
 ## Delivery boundaries
 
-Phase 3 establishes responsive layouts, API validation/configuration, private storage, audit/idempotency/jobs, and repeatable tooling. Phase 4 implements custom email-code/passkey/recovery screens, server-verified identities, revocable sessions, account profile/wallet states, and Solana wallet provisioning/reconciliation. Its real-provider gate remains open until Turnkey credentials and a live rehearsal are available. Test fixtures are isolated from runtime; no production authentication bypass or mock privileged user is present. Phase 5 implements scoped staff/owner checks, approved organisations/title authorisations, match-role conflicts and two-person privileged recovery. Its local tests do not close the deferred Phase 4 live-provider dependency. Tournament operations, live broadcast and achievements remain in their planned phases.
+Phase 3 establishes responsive layouts, API validation/configuration, private storage, audit/idempotency/jobs, and repeatable tooling. Phase 4 implements custom email-code/passkey/recovery screens, server-verified identities, revocable sessions, account profile/wallet states, and Solana wallet provisioning/reconciliation. Its real-provider gate remains open until Turnkey credentials and a live rehearsal are available. Test fixtures are isolated from runtime; no production authentication bypass or mock privileged user is present. Phase 5 implements scoped staff/owner checks, approved organisations/title authorisations, match-role conflicts and two-person privileged recovery. Its local tests do not close the deferred Phase 4 live-provider dependency. Tournament operations and off-chain awards now have application workflows; live-provider and Solana publication acceptance remain deferred.
 
 The former API nested Git metadata and tooling were preserved locally in `.local/repository-backups/` when the workspace was consolidated. Application code now belongs to the root repository. The build board remains local and excluded through `.git/info/exclude`; it is not a CI input or published asset.
 
@@ -79,10 +79,18 @@ Players create and manage title-specific teams at `/teams`; stable public profil
 
 `/reviews` provides participating-team appeals and scoped staff review/correction-draft controls. `/operations` also supports previewed replacement of unstarted draws. `/broadcast` previews an approved screen feed and publishes through LiveKit when server configuration is present; `/broadcast/watch/:matchId` is a limited anonymous playback page. See [docs/REVIEWS_BROADCAST.md](docs/REVIEWS_BROADCAST.md) for permissions, worker/webhook setup, shutdown bounds and real-provider acceptance.
 
-Run `pnpm smoke:reviews` after both builds for the local production Next/Nest/PostgreSQL rehearsal. Historical verified results, initial sessions and the browser capture stream are explicit test fixtures. P13/P14 official result production/rebuilding and actual LiveKit capture-to-viewer/capacity acceptance remain open; P15/P16 are not operationally complete.
+Run `pnpm smoke:reviews` after both builds for the local production Next/Nest/PostgreSQL rehearsal. Historical verified results, initial sessions and the browser capture stream are explicit test fixtures. Actual result publication/rebuilding and correction replay workflows are now implemented. The separate `smoke:mvp` rehearsal exercises these producers. Actual LiveKit capture-to-viewer/capacity acceptance remains open.
 
 ## Public tournaments and match pages
 
 Browse `/tournaments`, open `/tournaments/:id`, and share `/matches/:id`. Existing `/broadcast/watch/:id` links render the same lasting match view. The Arena now previews published events. Anonymous views include safe schedules, roster rules, verified result/progression consumers and tournament-scoped standings; private operational data stays in protected APIs.
 
 See [docs/PUBLIC_COMPETITIONS.md](docs/PUBLIC_COMPETITIONS.md) for visibility, privacy, stream/replay behaviour and inherited P14/P16 acceptance gates. `pnpm smoke:public` runs the production browser/database rehearsal after both builds. Its historical results, initial sessions and stream states are explicit fixtures, not real game capture or LiveKit delivery acceptance.
+
+## Results, progression and local MVP operations
+
+`/results` separates assigned auditor entry/submission from independent verification. Verified series resolve future participants, create audited tiebreaks when needed and publish finals; `/reviews` applies versioned corrections with explicit downstream replays. `/seasons/:id` shows published official tables. `/notifications` provides the private inbox, preferences and delivery state. Team controls manage inactivity/reactivation; `/records` issues attributable off-chain awards from verified finals.
+
+See [docs/MVP_WORKFLOWS.md](docs/MVP_WORKFLOWS.md) and [docs/LAUNCH_RUNBOOK.md](docs/LAUNCH_RUNBOOK.md) for rules, commands and deferred acceptance. `pnpm smoke:mvp` exercises production UI/API/database score, final, award and history paths with synthetic initial identities. `pnpm smoke:backup` rehearses an encrypted disposable PostgreSQL dump/restore using compatible client utilities. These checks do not establish real Turnkey, LiveKit, Resend, production storage, Solana publication or deployed recovery/availability.
+
+[docs/ACCEPTANCE_STATUS.md](docs/ACCEPTANCE_STATUS.md) maps all 35 PRD acceptance criteria to local checks and deferred operational evidence.

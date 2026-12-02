@@ -1,7 +1,7 @@
 # Hiosis — Product Requirements Document
 
-**Version:** 6.7 - Public discovery and lasting match pages
-**Updated:** 2026-11-24
+**Version:** 6.8 - Verified results, progression and local MVP operations
+**Updated:** 2026-11-25
 **Product:** Hiosis — competitive platform by Immortalz Gaming  
 **Tagline:** Same games. Bigger possibilities.
 
@@ -751,10 +751,14 @@ The user subsequently accepted the 24-hour waiting-list offer, 10-minute no-show
 
 **Phase 7/8 implementation:** `docs/TEAMS_ELIGIBILITY.md` documents team membership, historical names, capacity transactions, immutable readiness policies, scoped cases and the integration contract for later competition phases. Local implementation and verification do not close deferred Turnkey or real observation rehearsals.
 
-**Phase 9/10 delivery in progress:** `docs/COMPETITIONS_ADMISSIONS.md` records the current tournament configuration/admission implementation and remaining lifecycle, organisation and operational verification gates. Application submission remains separate from admission; outstanding waiting offers reserve capacity until resolved.
+**Tournament and admission delivery:** `docs/COMPETITIONS_ADMISSIONS.md` and `docs/MVP_WORKFLOWS.md` describe moderated, scoped tournaments, official seasons, server-time admission, FIFO reserved offers, audited late applications, deadline closure/reopening, roster locks and cancellation. Application submission remains separate from admission. Real identity and operator acceptance remain deferred.
 
 **Phase 11/12 implementation:** `docs/MATCH_OPERATIONS.md` records draw planning/revisions, stable match creation, schedule conflicts, encrypted room distribution and guarded attendance/start/end/review workflows. Verified qualification/result production and live broadcast remain separate later-phase responsibilities.
 
-**Phase 15/16 implementation in progress:** `docs/REVIEWS_BROADCAST.md` documents scoped appeals, reasoned review holds/rulings, correction drafts and safe pre-start draw replacement; LiveKit screen capture, scoped publish/read-only playback, signed webhooks and durable shutdown are implemented for local verification. P13/P14 result production and deterministic standings/progression remain undelivered, so official correction publication/rebuild is unavailable. LiveKit credentials, actual external observation/capture/audio, provider revocation and two-match/100-viewer capacity acceptance remain open gates. Synthetic historical results, browser MediaStreams and SDK network fixtures do not satisfy those gates. No phase completion, deployment or automatic game-result retrieval is implied.
+**Verified competition operations:** `docs/MVP_WORKFLOWS.md` documents assigned-auditor draft/submission, independent verification, verified-source series standings, additional audited tiebreak matches, qualification, finals and official season history. Reviewed corrections preserve source revisions, supersede qualification effects and awards, and explicitly replace affected downstream matches with new replay identities. Drafts, stream completion and unplayed byes cannot generate played-match eligibility activity.
 
-**Phase 17 public implementation:** `docs/PUBLIC_COMPETITIONS.md` documents `/tournaments`, public tournament detail, canonical `/matches/:id` and preserved `/broadcast/watch/:id` pages. Explicit public API projections replace full-row legacy public responses; only current verified result/progression and published valid-standing sources appear. Historical cancelled/archived records remain available, live authority is checked separately, and private recording references never become replay links. Anonymous browser/API verification uses explicit historical result/stream fixtures; P14 producer and P16 real-provider/observation/capacity gates remain required before operational phase completion.
+**Notifications, registry and records:** The authenticated inbox supports read status, preferences, essential notices and retry visibility; server-side Resend delivery remains subject to actual sender/receipt acceptance. Durable inactivity and private-media maintenance protect live teams and disputes while preserving history. Off-chain awards enforce issuer/category/recipient and verified-final provenance. Solana publication/signing/program selection, retries and on-chain correction references remain deferred; no local award is represented as an on-chain transaction.
+
+**Broadcast and public pages:** `docs/REVIEWS_BROADCAST.md` and `docs/PUBLIC_COMPETITIONS.md` document LiveKit capture/publish/read-only playback, signed webhooks, shutdown and stable public URLs. Public finals and season tables consume actual verified producers. Actual external observation/capture/audio, real Turnkey and LiveKit, provider revocation, two-match/100-viewer capacity and production deployment remain acceptance gates. Synthetic sessions and provider fixtures do not satisfy them.
+
+**Release preparation:** `docs/LAUNCH_RUNBOOK.md` records service setup, staff rehearsal, encrypted backup/restore, rollback and release evidence. Disposable local browser, native PostgreSQL, accessibility and encrypted restore checks establish their tested boundaries only; production availability/recovery and real-provider acceptance require separate evidence. The local board tracks remaining tasks and dependencies across the same 20 baseline phases.
