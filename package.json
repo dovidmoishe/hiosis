@@ -27,9 +27,12 @@
     "smoke:competitions": "node scripts/competitions-smoke.mjs",
     "smoke:operations": "node scripts/operations-smoke.mjs",
     "smoke:reviews": "node scripts/reviews-broadcast-smoke.mjs",
-    "smoke:public": "node scripts/public-watch-smoke.mjs"
+    "smoke:public": "node scripts/public-watch-smoke.mjs",
+    "smoke:mvp": "node scripts/mvp-smoke.mjs",
+    "smoke:backup": "node scripts/backup-restore-smoke.mjs"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "embedded-postgres": "^18.4.0-beta.17",
     "playwright-core": "^1.65.1"
   }

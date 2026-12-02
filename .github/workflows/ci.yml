@@ -47,3 +47,17 @@ jobs:
       - run: pnpm smoke:operations
       - run: pnpm smoke:reviews
       - run: pnpm smoke:public
+      - run: pnpm smoke:mvp
+      - name: prepare matching PostgreSQL backup clients
+        run: |
+          mkdir -p "$RUNNER_TEMP/pg17"
+          for client in pg_dump pg_restore; do
+            cat > "$RUNNER_TEMP/pg17/$client" <<'SH'
+          #!/bin/sh
+          exec docker run --rm --network host --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" --workdir "$GITHUB_WORKSPACE" --env PGPASSWORD --env PGSSLMODE postgres:17-alpine "$(basename "$0")" "$@"
+          SH
+            chmod +x "$RUNNER_TEMP/pg17/$client"
+          done
+          echo "PG_DUMP_PATH=$RUNNER_TEMP/pg17/pg_dump" >> "$GITHUB_ENV"
+          echo "PG_RESTORE_PATH=$RUNNER_TEMP/pg17/pg_restore" >> "$GITHUB_ENV"
+      - run: pnpm smoke:backup
