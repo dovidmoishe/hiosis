@@ -1,32 +1,37 @@
-'use client';
-import { useEffect, useState } from 'react';
+"use client";
+import { RegistryPolicy } from "./registry-policy";
+import { useEffect, useState } from "react";
 import {
   catalogueRequest as api,
   message,
   type Title,
-} from '@/lib/catalogue-client';
-import { Icon } from './icons';
+} from "@/lib/catalogue-client";
+import { Icon } from "./icons";
 
 export function TitleManager() {
   const [titles, setTitles] = useState<Title[]>([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<Title | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   async function load(page = 0) {
     const data = await api<{ items: Title[]; total: number }>(
       `manage?offset=${page}`,
     );
     setTitles(data.items);
-    setSelected(previous=>previous ? data.items.find(t=>t.id===previous.id)??previous : null);
+    setSelected((previous) =>
+      previous
+        ? (data.items.find((t) => t.id === previous.id) ?? previous)
+        : null,
+    );
     setTotal(data.total);
     setOffset(page);
   }
   useEffect(() => {
     let active = true;
-    api<{ items: Title[]; total: number }>('manage')
+    api<{ items: Title[]; total: number }>("manage")
       .then((data) => {
         if (active) {
           setTitles(data.items);
@@ -45,33 +50,33 @@ export function TitleManager() {
     const form = e.currentTarget;
     const fields = new FormData(form);
     setBusy(true);
-    setError('');
-    setNotice('');
+    setError("");
+    setNotice("");
     try {
       const input: Record<string, unknown> = Object.fromEntries(fields);
       for (const key of [
-        'rosterMin',
-        'rosterMax',
-        'lineupSize',
-        'requiredActiveMembers',
-        'substitutes',
-        'inviteHours',
-        'transferHours',
+        "rosterMin",
+        "rosterMax",
+        "lineupSize",
+        "requiredActiveMembers",
+        "substitutes",
+        "inviteHours",
+        "transferHours",
       ])
         input[key] = Number(fields.get(key));
-      input.activeTeamCapacity = fields.get('activeTeamCapacity')
-        ? Number(fields.get('activeTeamCapacity'))
+      input.activeTeamCapacity = fields.get("activeTeamCapacity")
+        ? Number(fields.get("activeTeamCapacity"))
         : null;
-      input.formats = fields.getAll('formats');
+      input.formats = fields.getAll("formats");
       if (selected) {
         input.id = selected.id;
         input.version = selected.version;
       }
-      const title = await api<Title>('titles/save', input);
+      const title = await api<Title>("titles/save", input);
       setSelected(title);
       await load(offset);
       setNotice(
-        title.state === 'published' ? 'Title published.' : 'Draft saved.',
+        title.state === "published" ? "Title published." : "Draft saved.",
       );
     } catch (e) {
       setError(message(e));
@@ -83,7 +88,7 @@ export function TitleManager() {
     <section className="catalogue-workspace" aria-busy={busy}>
       {error && (
         <p className="auth-error" role="alert">
-          {error}{' '}
+          {error}{" "}
           <button
             className="text-button"
             onClick={() => void load(offset).catch((e) => setError(message(e)))}
@@ -106,7 +111,7 @@ export function TitleManager() {
             aria-pressed={selected?.id === t.id}
             onClick={() => {
               setSelected(t);
-              setNotice('');
+              setNotice("");
             }}
           >
             <strong>{t.name}</strong>
@@ -143,9 +148,17 @@ export function TitleManager() {
         </button>
       </div>
       <section className="admin-panel">
-        <h2>{selected ? `Edit ${selected.name}` : 'Create a title'}</h2>
+        <h2>{selected ? `Edit ${selected.name}` : "Create a title"}</h2>
+        {selected && (
+          <RegistryPolicy
+            key={`${selected.id}:${selected.version}`}
+            id={selected.id}
+            inactiveDays={selected.inactiveDays}
+            warningDays={selected.warningDays}
+          />
+        )}
         <form
-          key={`${selected?.id ?? 'new'}-${selected?.version ?? 0}`}
+          key={`${selected?.id ?? "new"}-${selected?.version ?? 0}`}
           className="auth-fields"
           onSubmit={(e) => void submit(e)}
         >
@@ -175,16 +188,16 @@ export function TitleManager() {
             <input
               name="description"
               maxLength={500}
-              defaultValue={selected?.description ?? ''}
+              defaultValue={selected?.description ?? ""}
             />
           </label>
           <div className="catalogue-form-grid">
             {[
-              ['rosterMin', 'Minimum roster', 1],
-              ['rosterMax', 'Maximum roster', 1],
-              ['lineupSize', 'Match lineup', 1],
-              ['requiredActiveMembers', 'Required active members', 1],
-              ['substitutes', 'Substitute limit', 0],
+              ["rosterMin", "Minimum roster", 1],
+              ["rosterMax", "Maximum roster", 1],
+              ["lineupSize", "Match lineup", 1],
+              ["requiredActiveMembers", "Required active members", 1],
+              ["substitutes", "Substitute limit", 0],
             ].map(([name, label, min]) => (
               <label key={name}>
                 {label}
@@ -210,11 +223,35 @@ export function TitleManager() {
                 max={100000}
                 step={1}
                 placeholder="Unlimited"
-                defaultValue={selected?.activeTeamCapacity ?? ''}
+                defaultValue={selected?.activeTeamCapacity ?? ""}
               />
             </label>
           </div>
-          <div className="catalogue-form-grid"><label>Invitation expiry (hours)<input name="inviteHours" type="number" min={1} max={720} required defaultValue={selected?.inviteHours??168}/></label><label>Ownership offer expiry (hours)<input name="transferHours" type="number" min={1} max={168} required defaultValue={selected?.transferHours??24}/></label></div><fieldset className="catalogue-formats">
+          <div className="catalogue-form-grid">
+            <label>
+              Invitation expiry (hours)
+              <input
+                name="inviteHours"
+                type="number"
+                min={1}
+                max={720}
+                required
+                defaultValue={selected?.inviteHours ?? 168}
+              />
+            </label>
+            <label>
+              Ownership offer expiry (hours)
+              <input
+                name="transferHours"
+                type="number"
+                min={1}
+                max={168}
+                required
+                defaultValue={selected?.transferHours ?? 24}
+              />
+            </label>
+          </div>
+          <fieldset className="catalogue-formats">
             <legend>Permitted formats</legend>
             <label>
               <input
@@ -222,7 +259,7 @@ export function TitleManager() {
                 type="checkbox"
                 value="single_elimination"
                 defaultChecked={
-                  !selected || selected.formats.includes('single_elimination')
+                  !selected || selected.formats.includes("single_elimination")
                 }
               />
               Single elimination
@@ -233,7 +270,7 @@ export function TitleManager() {
                 type="checkbox"
                 value="placement_heats"
                 defaultChecked={
-                  !selected || selected.formats.includes('placement_heats')
+                  !selected || selected.formats.includes("placement_heats")
                 }
               />
               Placement heats
@@ -249,7 +286,7 @@ export function TitleManager() {
               name="publication"
               aria-label="Publication"
               defaultValue={
-                selected?.state === 'published' ? 'published' : 'draft'
+                selected?.state === "published" ? "published" : "draft"
               }
             >
               <option value="draft">Save draft</option>
@@ -265,23 +302,23 @@ export function TitleManager() {
             <Icon name="arrow" />
           </button>
         </form>
-        {selected && selected.state !== 'archived' && (
+        {selected && selected.state !== "archived" && (
           <form
             className="auth-fields"
             onSubmit={async (e) => {
               e.preventDefault();
-              const reason = new FormData(e.currentTarget).get('reason');
+              const reason = new FormData(e.currentTarget).get("reason");
               setBusy(true);
               try {
-                const next = await api<Title>('titles/archive', {
+                const next = await api<Title>("titles/archive", {
                   id: selected.id,
                   version: selected.version,
                   reason,
                 });
                 setSelected(next);
                 await load(offset);
-                setNotice('Title archived. Player history is preserved.');
-                setError('');
+                setNotice("Title archived. Player history is preserved.");
+                setError("");
               } catch (e) {
                 setError(message(e));
               } finally {

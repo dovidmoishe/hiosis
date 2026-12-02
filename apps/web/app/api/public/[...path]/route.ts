@@ -16,7 +16,7 @@ export async function GET(
     NextResponse.json({ error: { message } }, { status, headers });
   if (
     path !== "tournaments" &&
-    !new RegExp(`^(tournaments|matches)/${uuid}$`, "i").test(path)
+    !new RegExp(`^(tournaments|matches|seasons)/${uuid}$`, "i").test(path)
   )
     return fail(404, "Not found");
   const seen = new Set<string>();

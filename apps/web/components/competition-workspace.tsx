@@ -1,4 +1,5 @@
 "use client";
+import { LateEntryForm } from "./late-entry-form";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { competitionRequest as api, message } from "@/lib/competition-client";
@@ -29,6 +30,7 @@ type Application = {
 };
 export function CompetitionWorkspace() {
   const [items, setItems] = useState<Event[]>([]),
+    [canLateOverride, setCanLateOverride] = useState(false),
     [managed, setManaged] = useState<Event[]>([]),
     [titles, setTitles] = useState<Title[]>([]),
     [policies, setPolicies] = useState<Policy[]>([]),
@@ -64,19 +66,27 @@ export function CompetitionWorkspace() {
         ),
       )
       .catch(() => {});
-    api<{ seasons: typeof seasons }>("competitions", "workspace")
-      .then((d) => setSeasons(d.seasons))
+    api<{ seasons: typeof seasons; canLateOverride: boolean }>(
+      "competitions",
+      "workspace",
+    )
+      .then((d) => {
+        setSeasons(d.seasons);
+        setCanLateOverride(d.canLateOverride);
+      })
       .catch(() => {});
   }, []);
   async function refresh() {
     setItems((await api<{ items: Event[] }>("competitions", "list")).items);
     try {
-      const workspace = await api<{ items: Event[]; seasons: typeof seasons }>(
-        "competitions",
-        "workspace",
-      );
+      const workspace = await api<{
+        items: Event[];
+        seasons: typeof seasons;
+        canLateOverride: boolean;
+      }>("competitions", "workspace");
       setManaged(workspace.items);
       setSeasons(workspace.seasons);
+      setCanLateOverride(workspace.canLateOverride);
     } catch {
       /* anonymous discovery */
     }
@@ -96,6 +106,7 @@ export function CompetitionWorkspace() {
       .catch(() => {});
     const clear = () => {
       setManaged([]);
+      setCanLateOverride(false);
       setQueue([]);
       setMine([]);
       setOffers([]);
@@ -311,6 +322,7 @@ export function CompetitionWorkspace() {
                 f.get("maxEmergencySubstitutions"),
               ),
               issuerName: f.get("issuerName"),
+              achievementTypes: f.getAll("achievementTypes"),
               disqualificationRule: f.get("disqualificationRule"),
             };
             for (const k of [
@@ -328,6 +340,7 @@ export function CompetitionWorkspace() {
               "allowEmergencySubstitutions",
               "maxEmergencySubstitutions",
               "issuerName",
+              "achievementTypes",
               "disqualificationRule",
             ])
               delete data[k];
@@ -540,6 +553,26 @@ export function CompetitionWorkspace() {
                 defaultValue="Staff-confirmed rule violation"
               />
             </label>
+            <fieldset>
+              <legend>Permitted awards</legend>
+              {["placement", "participation", "qualification", "champion"].map(
+                (type) => (
+                  <label key={type}>
+                    <input
+                      name="achievementTypes"
+                      type="checkbox"
+                      value={type}
+                      defaultChecked={
+                        Array.isArray(editing?.achievementTypes)
+                          ? editing.achievementTypes.includes(type)
+                          : type === "placement"
+                      }
+                    />
+                    {type.charAt(0).toUpperCase() + type.slice(1)}
+                  </label>
+                ),
+              )}
+            </fieldset>
             <p className="muted">
               Tied cutoffs require an additional staff-audited match. Awards
               require separately approved issuer authority.
@@ -814,7 +847,26 @@ export function CompetitionWorkspace() {
               </button>
             </form>
           </details>
+          {canLateOverride &&
+            ["published", "registration_open", "registration_closed"].includes(
+              selected.state,
+            ) && (
+              <LateEntryForm
+                key={selected.id}
+                gameId={selected.gameId}
+                tournamentId={selected.id}
+                onSaved={() => void select(selected)}
+              />
+            )}
           <h3>Your applications</h3>
+          {!["registration_open", "registration_closed"].includes(
+            selected.state,
+          ) && (
+            <p className="muted">
+              After participant lock, ask the assigned host to review a
+              withdrawal or forfeit.
+            </p>
+          )}
           {mine.map((row) => (
             <article key={row.application.id}>
               <p>
@@ -823,6 +875,13 @@ export function CompetitionWorkspace() {
               <p>{row.application.decisionReason}</p>
               <button
                 className="text-button"
+                disabled={
+                  busy ||
+                  !["registration_open", "registration_closed"].includes(
+                    selected.state,
+                  ) ||
+                  ["withdrawn", "rejected"].includes(row.application.state)
+                }
                 onClick={() =>
                   void act("admission", {
                     id: selected.id,

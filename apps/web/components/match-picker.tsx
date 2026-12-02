@@ -1,7 +1,13 @@
 "use client";
 import { useEffect, useState } from "react";
 import { competitionRequest as api, message } from "@/lib/competition-client";
-export function MatchPicker({ onSelect }: { onSelect: (id: string) => void }) {
+export function MatchPicker({
+  onSelect,
+  disabled = false,
+}: {
+  onSelect: (id: string) => void;
+  disabled?: boolean;
+}) {
   const [events, setEvents] = useState<{ id: string; name: string }[]>([]),
     [matches, setMatches] = useState<
       { id: string; ordinal: number; state: string }[]
@@ -32,6 +38,7 @@ export function MatchPicker({ onSelect }: { onSelect: (id: string) => void }) {
       <label>
         Tournament
         <select
+          disabled={disabled}
           aria-label="Tournament"
           defaultValue=""
           onChange={(e) => void load(e.target.value)}
@@ -47,6 +54,7 @@ export function MatchPicker({ onSelect }: { onSelect: (id: string) => void }) {
       <label>
         Match
         <select
+          disabled={disabled}
           aria-label="Match"
           defaultValue=""
           key={matches.map((m) => m.id).join()}

@@ -305,14 +305,73 @@ export function ReviewWorkspace() {
                 </button>
               </form>
             )}
+            {staff &&
+              impact &&
+              ["under_review", "escalated"].includes(selected.state) && (
+                <details>
+                  <summary>Publish verified correction</summary>
+                  <form
+                    className="auth-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const d = new FormData(e.currentTarget);
+                      void act("apply", {
+                        id: selected.id,
+                        version: selected.version,
+                        fingerprint: impact.fingerprint,
+                        resultId: d.get("resultId"),
+                        reason: d.get("reason"),
+                        replayDownstream: d.get("replay") === "on",
+                      });
+                    }}
+                  >
+                    <label>
+                      Correction draft
+                      <select name="resultId" required>
+                        <option value="">Choose a draft</option>
+                        {impact.result
+                          .filter((r) => r.state === "draft")
+                          .map((r) => (
+                            <option key={r.id} value={r.id}>
+                              Revision {r.revision}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <label>
+                      <input type="checkbox" name="replay" />
+                      Cancel affected downstream matches and create replacement
+                      replays
+                    </label>
+                    <p className="muted">
+                      Earlier results remain in history. Played downstream
+                      matches require fresh observation and verification. Stop
+                      active broadcasts first. The reviewer also needs a
+                      separate verifier assignment.
+                    </p>
+                    <label>
+                      Ruling reason
+                      <textarea
+                        name="reason"
+                        minLength={8}
+                        maxLength={500}
+                        required
+                      />
+                    </label>
+                    <button className="button" disabled={busy}>
+                      Verify and publish correction
+                    </button>
+                  </form>
+                </details>
+              )}
             {auditor &&
               work &&
               ["under_review", "escalated"].includes(selected.state) && (
                 <details>
                   <summary>Prepare a correction</summary>
                   <p className="muted">
-                    Draft only. Publication remains unavailable until result
-                    verification and standings rebuilding are delivered.
+                    An independent verifier publishes the correction after
+                    reviewing its downstream impact.
                   </p>
                   <form
                     className="auth-form"

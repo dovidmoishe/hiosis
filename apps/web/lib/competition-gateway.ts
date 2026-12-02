@@ -8,41 +8,61 @@ export function competitionGateway(
     | "competitions"
     | "operations"
     | "reviews"
-    | "broadcast",
+    | "broadcast"
+    | "results"
+    | "notifications"
+    | "lifecycle"
+    | "records",
 ) {
   const reads = new Set(
-    domain === "broadcast"
+    domain === "records"
       ? []
-      : domain === "reviews"
-        ? []
-        : domain === "operations"
-          ? ["mine"]
-          : domain === "competitions"
-            ? ["list", "workspace"]
-            : domain === "teams"
-              ? ["discover", "workspace"]
-              : ["policies", "qualifiers", "workspace"],
+      : domain === "notifications"
+        ? ["inbox"]
+        : domain === "lifecycle"
+          ? []
+          : domain === "results"
+            ? []
+            : domain === "broadcast"
+              ? []
+              : domain === "reviews"
+                ? []
+                : domain === "operations"
+                  ? ["mine"]
+                  : domain === "competitions"
+                    ? ["list", "workspace"]
+                    : domain === "teams"
+                      ? ["discover", "workspace"]
+                      : ["policies", "qualifiers", "workspace"],
   );
   const writes = new Set(
-    domain === "broadcast"
-      ? ["begin", "credentials", "command", "playback"]
-      : domain === "reviews"
-        ? ["appeal", "claim", "rule", "draft", "discard"]
-        : domain === "operations"
-          ? ["draft", "rebalance", "publish", "schedule", "command"]
-          : domain === "competitions"
-            ? ["save", "season", "transition", "apply", "admission"]
-            : domain === "teams"
-              ? ["create", "command", "staff-rosters", "substitute"]
-              : [
-                  "history",
-                  "policies",
-                  "preview",
-                  "evaluate",
-                  "checkpoint",
-                  "cases",
-                  "resolve",
-                ],
+    domain === "records"
+      ? ["command"]
+      : domain === "notifications"
+        ? ["command"]
+        : domain === "lifecycle"
+          ? ["command", "policy"]
+          : domain === "results"
+            ? ["draft", "command"]
+            : domain === "broadcast"
+              ? ["begin", "credentials", "command", "playback"]
+              : domain === "reviews"
+                ? ["appeal", "claim", "rule", "draft", "discard", "apply"]
+                : domain === "operations"
+                  ? ["draft", "rebalance", "publish", "schedule", "command"]
+                  : domain === "competitions"
+                    ? ["save", "season", "transition", "apply", "admission"]
+                    : domain === "teams"
+                      ? ["create", "command", "staff-rosters", "substitute"]
+                      : [
+                          "history",
+                          "policies",
+                          "preview",
+                          "evaluate",
+                          "checkpoint",
+                          "cases",
+                          "resolve",
+                        ],
   );
   const uuid =
     "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
@@ -59,6 +79,9 @@ export function competitionGateway(
     const write = request.method === "POST";
     const publicRead =
       (domain === "broadcast" && write && path === "playback") ||
+      (!write &&
+        domain === "lifecycle" &&
+        new RegExp(`^history/${uuid}$`, "i").test(path)) ||
       (!write &&
         (domain === "broadcast"
           ? new RegExp(`^status/${uuid}$`, "i").test(path)
@@ -78,6 +101,12 @@ export function competitionGateway(
         ? !writes.has(path)
         : !reads.has(path) &&
           !(
+            (domain === "records" &&
+              new RegExp(`^work/${uuid}$`, "i").test(path)) ||
+            (domain === "lifecycle" &&
+              new RegExp(`^(team|history)/${uuid}$`, "i").test(path)) ||
+            (domain === "results" &&
+              new RegExp(`^work/${uuid}$`, "i").test(path)) ||
             (domain === "broadcast" &&
               new RegExp(`^status/${uuid}$`, "i").test(path)) ||
             (domain === "reviews" &&

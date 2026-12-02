@@ -97,6 +97,11 @@ export default async function Tournament({
           </dd>
         </div>
       </dl>
+      {event.seasonId && (
+        <Link className="public-back-link" href={`/seasons/${event.seasonId}`}>
+          Official season table
+        </Link>
+      )}
       <nav className="public-anchor-nav" aria-label="Tournament sections">
         <a href="#schedule">Schedule</a>
         <a href="#teams">Teams</a>

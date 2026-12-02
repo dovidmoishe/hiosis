@@ -7,7 +7,11 @@ export async function competitionRequest<T>(
     | "competitions"
     | "operations"
     | "reviews"
-    | "broadcast",
+    | "broadcast"
+    | "results"
+    | "notifications"
+    | "lifecycle"
+    | "records",
   path: string,
   body?: unknown,
 ): Promise<T> {

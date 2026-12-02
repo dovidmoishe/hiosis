@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { RegistryControls } from "./team-history";
 import Link from "next/link";
 import { catalogueRequest, type Title } from "@/lib/catalogue-client";
 import { competitionRequest as api, message } from "@/lib/competition-client";
@@ -365,6 +366,13 @@ export function TeamsWorkspace() {
             </article>
           ))}
         </details>
+      )}
+      {selected && (
+        <RegistryControls
+          key={selected.team.id}
+          id={selected.team.id}
+          onChanged={() => void refresh()}
+        />
       )}
       {selected && (
         <section className="catalogue-profile" aria-label="Selected team">
