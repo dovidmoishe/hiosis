@@ -48,7 +48,7 @@ export function AccountDashboard() {
           <p className="account-subtitle">{account.user.email}</p>
           <form className="auth-fields" onSubmit={e => { e.preventDefault(); void action(async () => { await authRequest('profile', { displayName: name }); await refresh(); }, 'Your player profile is saved.'); }}>
             <label htmlFor="display-name">Display name</label><input id="display-name" name="displayName" autoComplete="nickname" minLength={2} maxLength={40} required value={name} onChange={e => setName(e.target.value)} disabled={busy}/>
-            <button className="button" disabled={busy}>Save profile <Icon name="arrow"/></button>
+            <button className="button" disabled={busy}>Save profile</button>
           </form>
         </section>
         <section className="account-card wallet-card">

@@ -347,7 +347,6 @@ export function BroadcastStudio() {
                 onClick={() => void publish()}
               >
                 Go live
-                <Icon name="arrow" />
               </button>
               {lease.current && (
                 <button
@@ -371,7 +370,6 @@ export function BroadcastStudio() {
             rel="noreferrer"
           >
             Open public playback
-            <Icon name="arrow" />
           </Link>
         )}
         <p className="muted">

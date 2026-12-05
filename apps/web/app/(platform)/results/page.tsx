@@ -5,7 +5,6 @@ export default function Results() {
     <>
       <PageHeading
         title="Result desk."
-        description="Record the match. Verify the outcome."
       />
       <div className="account-content">
         <ResultsWorkspace />

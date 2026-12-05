@@ -5,7 +5,6 @@ export default function Records() {
     <>
       <PageHeading
         title="Achievement desk."
-        description="Give verified performance a lasting record."
       />
       <div className="account-content">
         <RecordsWorkspace />

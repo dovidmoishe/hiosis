@@ -210,7 +210,6 @@ export function ProfileReviews() {
                 </label>
                 <button className="button" disabled={busy}>
                   Save review
-                  <Icon name="arrow" />
                 </button>
               </form>
             </article>

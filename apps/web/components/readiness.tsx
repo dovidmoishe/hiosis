@@ -202,7 +202,7 @@ export function TeamReadiness({
   );
 }
 export function PlayerReadiness() {
-  const [titles, setTitles] = useState<Title[]>([]);
+  const [titles, setTitles] = useState<Title[] | null>(null);
   const [gameId, setGameId] = useState("");
   const [policyId, setPolicyId] = useState("");
   const [data, setData] = useState<Readiness | null>(null);
@@ -229,7 +229,7 @@ export function PlayerReadiness() {
     };
   }, []);
   return (
-    <div className="catalogue-workspace">
+    <div className="catalogue-workspace readiness-workspace">
       {error && (
         <p className="auth-error" role="alert">
           {error} <Link href="/sign-in">Sign in</Link>
@@ -255,8 +255,8 @@ export function PlayerReadiness() {
           }
         }}
       >
-        <label>
-          Title
+        <label className="readiness-field">
+          Game title
           <select
             aria-label="Readiness title"
             value={gameId}
@@ -265,10 +265,11 @@ export function PlayerReadiness() {
               setPolicyId("");
               setData(null);
             }}
+            disabled={busy || !titles?.length}
             required
           >
-            <option value="">Choose a title</option>
-            {titles.map((t) => (
+            <option value="">{titles === null ? (error ? "Titles unavailable" : "Loading titles…") : titles.length ? "Choose a title" : "No published titles yet"}</option>
+            {titles?.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name}
               </option>
@@ -286,13 +287,14 @@ export function PlayerReadiness() {
             }}
           />
         )}
-        <button className="button" disabled={busy}>
-          Check my readiness
-          <Icon name="arrow" />
-        </button>
+        <div className="readiness-actions">
+          <button className="button" disabled={busy || !gameId}>
+            {busy ? "Checking…" : "Check my readiness"}
+          </button>
+          <Link href="/teams">Check team readiness</Link>
+        </div>
       </form>
       {data && <ReadinessResult data={data} />}
-      <Link href="/teams">Check team readiness</Link>
     </div>
   );
 }

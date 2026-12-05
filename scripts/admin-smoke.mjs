@@ -130,7 +130,7 @@ try{
   assert.equal((await context.request.post(`${origin}/api/governance/anything`,{headers:{Origin:origin},data:{}})).status(),404);
   capabilities=[];await page.goto(`${origin}/organiser`);await page.getByRole('heading',{name:'Organiser workspace.',exact:true}).waitFor();await page.getByLabel('Organisation',{exact:true}).selectOption('00000000-0000-4000-8000-000000000040');await page.getByRole('button',{name:'Save profile'}).waitFor();assert.equal(await page.getByRole('navigation',{name:'Administration'}).count(),0);
   capabilities=['admin:access'];await page.goto(`${origin}/admin`);
-  assert.equal(await page.getByRole('navigation',{name:'Administration'}).getByRole('link',{name:'Staff access',exact:true}).count(),0);
+  assert.equal(await page.getByRole('navigation',{name:'Administration'}).getByRole('link',{name:'Permissions',exact:true}).count(),0);
   await page.goto(`${origin}/admin/staff`);await page.getByRole('heading',{name:'Staff access required.'}).waitFor();
   available=false;await page.goto(`${origin}/admin`);await page.getByRole('heading',{name:'Connection interrupted.'}).waitFor();
   assert.deepEqual(errors,[]);

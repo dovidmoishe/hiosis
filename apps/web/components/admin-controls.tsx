@@ -7,15 +7,15 @@ import { Icon } from './icons';
 export function AdminNavigation({ capabilities }: { capabilities: string[] }) {
   const pathname = usePathname();
   const items = [
-    { href: '/admin', label: 'Overview', icon: 'organiser', capability: 'admin:access' },
-    { href: '/admin/staff', label: 'Staff access', icon: 'team', capability: 'staff:read' },
-    { href: '/admin/governance', label: 'Organisations', icon: 'organiser', capability: 'staff:manage' },
-    { href: '/admin/games', label: 'Games', icon: 'arena', capability: 'titles:manage' },
-    { href: '/admin/profiles', label: 'Handle reviews', icon: 'user', capability: 'profiles:confirm' },
-    { href: '/admin/eligibility', label: 'Eligibility', icon: 'activity', capability: 'eligibility:manage' },
-    { href: '/admin/activity', label: 'Activity', icon: 'activity', capability: 'audit:read' },
+    { href: '/admin', label: 'Overview', capability: 'admin:access' },
+    { href: '/admin/staff', label: 'Permissions', capability: 'staff:read' },
+    { href: '/admin/governance', label: 'Organisations', capability: 'staff:manage' },
+    { href: '/admin/games', label: 'Games', capability: 'titles:manage' },
+    { href: '/admin/profiles', label: 'Handle reviews', capability: 'profiles:confirm' },
+    { href: '/admin/eligibility', label: 'Eligibility', capability: 'eligibility:manage' },
+    { href: '/admin/activity', label: 'Activity', capability: 'audit:read' },
   ] as const;
-  return <nav aria-label="Administration">{items.filter(item => capabilities.includes(item.capability)).map(item => <Link key={item.href} href={item.href} aria-current={pathname === item.href ? 'page' : undefined}><Icon name={item.icon}/>{item.label}</Link>)}</nav>;
+  return <nav aria-label="Administration">{items.filter(item => capabilities.includes(item.capability)).map(item => <Link key={item.href} href={item.href} aria-current={pathname === item.href ? 'page' : undefined}>{item.label}</Link>)}</nav>;
 }
 
 export function VerifyStaff({onVerified}: {onVerified?:()=>void} = {}) {

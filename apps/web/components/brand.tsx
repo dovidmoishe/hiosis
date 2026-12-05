@@ -15,7 +15,7 @@ export function HiosisMark({ className = '' }: { className?: string }) {
 }
 
 export function HiosisBrand() {
-  return <><HiosisMark/><span className="brand-wordmark">HIOSIS<small>BY IMMORTALZ GAMING</small></span></>;
+  return <><HiosisMark/><span className="brand-wordmark">Hiosis</span></>;
 }
 
 export function SolanaBadge() {

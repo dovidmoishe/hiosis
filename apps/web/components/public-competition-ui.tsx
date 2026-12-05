@@ -48,7 +48,6 @@ export function EventCard({ event }: { event: PublicEvent }) {
       </p>
       <Link className="public-card-action" href={`/tournaments/${event.id}`}>
         View tournament
-        <Icon name="arrow" />
       </Link>
     </article>
   );
@@ -95,7 +94,6 @@ export function MatchCard({
           : match.hasResult
             ? "View result"
             : "Match details"}
-        <Icon name="arrow" />
       </Link>
     </article>
   );
@@ -110,7 +108,6 @@ export function Schedule({
   if (!items.length)
     return (
       <div className="public-empty">
-        <Icon name="tournament" size={30} />
         <h3>Draw not published yet.</h3>
         <p>
           Accepted teams and match times will appear here after publication.

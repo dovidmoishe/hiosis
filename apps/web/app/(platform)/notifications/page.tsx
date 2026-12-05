@@ -5,7 +5,6 @@ export default function Notifications() {
     <>
       <PageHeading
         title="Your inbox."
-        description="Stay ready for the next match."
       />
       <div className="account-content">
         <NotificationInbox />

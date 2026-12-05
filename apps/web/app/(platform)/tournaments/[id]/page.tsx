@@ -41,7 +41,6 @@ export default async function Tournament({
     <div className="public-workspace">
       <Link className="public-back-link" href="/tournaments">
         All tournaments
-        <Icon name="arrow" />
       </Link>
       <header className="public-event-hero">
         <div>
@@ -63,7 +62,6 @@ export default async function Tournament({
         {!["completed", "archived", "cancelled"].includes(event.state) && (
           <Link href="/competitions" className="button">
             Team applications
-            <Icon name="arrow" />
           </Link>
         )}
       </header>
@@ -136,7 +134,6 @@ export default async function Tournament({
                     {team.name}
                     <small>{stateLabel(team.progression)}</small>
                   </span>
-                  <Icon name="arrow" />
                 </Link>
               </li>
             ))}
@@ -321,7 +318,6 @@ export default async function Tournament({
           </ul>
           <Link href="/readiness">
             Check your team readiness
-            <Icon name="arrow" />
           </Link>
         </details>
         <details className="public-rule-disclosure">

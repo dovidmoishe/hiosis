@@ -68,13 +68,13 @@ export function AuthForm({ mode = 'sign-in' }: { mode?: 'sign-in' | 'sign-up' | 
         <label htmlFor="auth-code">Email verification code</label>
         <input ref={codeInput} id="auth-code" name="code" className="code-input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} minLength={6} required value={code} disabled={busy} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} aria-describedby="code-help"/>
         <p id="code-help" className="field-help">Expires in 5 minutes.</p>
-        <button className="button" disabled={busy || code.length !== 6}>{busy ? 'Verifying...' : recovery ? 'Recover my account' : 'Verify and continue'} <Icon name="arrow"/></button>
+        <button className="button" disabled={busy || code.length !== 6}>{busy ? 'Verifying...' : recovery ? 'Recover my account' : 'Verify and continue'}</button>
         <div className="auth-inline"><button type="button" className="text-button" disabled={busy} onClick={() => void send()}>Resend code</button><button type="button" className="text-button" disabled={busy} onClick={() => { setChallenge(null); setError(''); setNotice(''); }}>Change email</button></div>
       </form> : <>
         <form onSubmit={send} className="auth-fields">
           <label htmlFor="auth-email">{recovery ? 'Account email' : 'Email address'}</label>
           <input id="auth-email" name="email" type="email" autoComplete="email" maxLength={254} placeholder="you@example.com" required value={email} disabled={busy || unavailable} onChange={e => setEmail(e.target.value)}/>
-          <button className="button" disabled={busy || !config?.enabled}>{busy ? 'Sending code...' : 'Continue with email'} <Icon name="arrow"/></button>
+          <button className="button" disabled={busy || !config?.enabled}>{busy ? 'Sending code...' : 'Continue with email'}</button>
         </form>
         {!recovery && <><div className="auth-divider"><span>OR</span></div><button type="button" className="button secondary full-width" disabled={busy || !config?.enabled} onClick={() => void passkey()}>Sign in with a passkey <Icon name="passkey"/></button></>}
       </>}

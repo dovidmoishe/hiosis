@@ -6,21 +6,24 @@ export default function Organiser() {
     <>
       <PageHeading title="Organiser workspace." />
       <div className="account-content">
-        <Link className="button secondary" href="/organiser/profiles">
+        <nav className="desk-links" aria-label="Organiser tools">
+        <Link href="/operations">Match operations</Link>
+        <Link href="/organiser/profiles">
           Handle reviews
         </Link>
-        <Link className="button secondary" href="/organiser/eligibility">
+        <Link href="/organiser/eligibility">
           Readiness & rosters
         </Link>
-        <Link className="button secondary" href="/results">
+        <Link href="/results">
           Result desk
         </Link>
-        <Link className="button secondary" href="/reviews">
+        <Link href="/reviews">
           Review desk
         </Link>
-        <Link className="button secondary" href="/records">
+        <Link href="/records">
           Achievement desk
         </Link>
+        </nav>
         <GovernanceConsole />
       </div>
     </>

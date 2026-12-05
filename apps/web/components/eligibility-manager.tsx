@@ -9,7 +9,7 @@ import {
 } from "@/lib/competition-client";
 import { ReadinessResult } from "./readiness";
 import { VerifyStaff } from "./admin-controls";
-import { Icon } from "./icons";
+import { DisclosureIcon } from "./icons";
 const defaults = {
   schemaVersion: 1,
   mode: "preparation",
@@ -425,13 +425,12 @@ export function EligibilityManager() {
             </label>
             <button className="button" disabled={busy}>
               Publish requirements
-              <Icon name="arrow" />
             </button>
           </form>
           <details>
             <summary>
               Policy history
-              <Icon name="arrow" />
+              <DisclosureIcon />
             </summary>
             {policies.map((p) => (
               <p key={p.id}>
@@ -589,7 +588,6 @@ export function EligibilityManager() {
               </label>
               <button className="button" disabled={busy}>
                 Approve substitution
-                <Icon name="arrow" />
               </button>
             </form>
           )}

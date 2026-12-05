@@ -2,7 +2,6 @@ import Link from "next/link";
 import { publicData, publicId } from "@/lib/public-server";
 import type { Discovery } from "@/lib/public-types";
 import { EventCard } from "@/components/public-competition-ui";
-import { Icon } from "@/components/icons";
 export const metadata = { title: "Discover tournaments" };
 export default async function Tournaments({
   searchParams,
@@ -44,18 +43,9 @@ export default async function Tournaments({
   return (
     <div className="public-workspace">
       <header className="public-hero">
-        <div>
-          <span className="eyebrow">HIOSIS / COMPETITIVE ARENA</span>
-          <h1>
-            Find your
-            <br />
-            <span>next rivalry.</span>
-          </h1>
-          <p>Follow the teams. Catch the matches. Witness the climb.</p>
-        </div>
+        <h1>Tournaments</h1>
         <Link className="button secondary" href="/competitions">
           Organise an event
-          <Icon name="arrow" />
         </Link>
       </header>
       <form
@@ -118,7 +108,6 @@ export default async function Tournaments({
         </label>
         <button className="button" type="submit">
           Find events
-          <Icon name="arrow" />
         </button>
       </form>
       <div className="public-section-heading">
@@ -137,7 +126,6 @@ export default async function Tournaments({
         </div>
       ) : !data?.items.length ? (
         <div className="public-empty">
-          <Icon name="tournament" size={36} />
           <h2>No tournaments found.</h2>
           <p>
             Try another search or check back when organisers publish their next
@@ -165,7 +153,6 @@ export default async function Tournaments({
           {data.hasMore && (
             <Link className="button secondary" href={page(data.offset + 12)}>
               More events
-              <Icon name="arrow" />
             </Link>
           )}
         </nav>

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { catalogueRequest, type Title } from "@/lib/catalogue-client";
 import { competitionRequest as api, message } from "@/lib/competition-client";
 import { TeamReadiness } from "./readiness";
-import { Icon } from "./icons";
+import { DisclosureIcon, Icon } from "./icons";
 import { VerifyStaff } from "./admin-controls";
 type Member = {
   id: string;
@@ -54,7 +54,7 @@ type Workspace = {
   invitations: Offer[];
   transfers: Offer[];
   requests: Offer[];
-  sessionExpiresAt: string;
+  sessionExpiresAt: string | null;
 };
 export function TeamsWorkspace() {
   const [titles, setTitles] = useState<Title[]>([]);
@@ -95,7 +95,7 @@ export function TeamsWorkspace() {
     };
     const check = () => {
       clearTimeout(timer);
-      if (!workspace) return;
+      if (!workspace?.sessionExpiresAt) return;
       const left = Date.parse(workspace.sessionExpiresAt) - Date.now();
       if (left <= 0) clear();
       else timer = setTimeout(clear, left);
@@ -160,7 +160,7 @@ export function TeamsWorkspace() {
     <div className="catalogue-workspace" aria-busy={busy}>
       {error && (
         <p className="auth-error" role="alert">
-          {error} <Link href="/sign-in">Sign in</Link>
+          {error} {!workspace && <Link href="/sign-in">Sign in</Link>}
           <button
             className="text-button"
             onClick={() => void refresh().catch((e) => setError(message(e)))}
@@ -180,7 +180,6 @@ export function TeamsWorkspace() {
             <h2>Your teams.</h2>
             <Link href="/games">
               Manage game profiles
-              <Icon name="arrow" />
             </Link>
           </div>
           <div className="catalogue-grid">
@@ -219,6 +218,7 @@ export function TeamsWorkspace() {
                 const input = Object.fromEntries(new FormData(e.currentTarget));
                 setBusy(true);
                 try {
+                  await catalogueRequest("profiles/select", { gameId: input.gameId });
                   const d = await api<{ id: string }>("teams", "create", input);
                   await refresh(d.id);
                   setError("");
@@ -233,7 +233,7 @@ export function TeamsWorkspace() {
               <label>
                 Team title
                 <select name="gameId" aria-label="Team title" required>
-                  <option value="">Choose a selected game</option>
+                  <option value="">Choose a game</option>
                   {titles.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
@@ -246,8 +246,7 @@ export function TeamsWorkspace() {
                 <input name="name" minLength={2} maxLength={80} required />
               </label>
               <p className="muted">
-                Complete your account profile and select this title in My games
-                first.
+                Your team title will also be added to My games.
               </p>
               <button className="button" disabled={busy}>
                 Create team
@@ -261,7 +260,7 @@ export function TeamsWorkspace() {
         <details className="team-inbox">
           <summary>
             Invitations & requests
-            <Icon name="arrow" />
+            <DisclosureIcon />
           </summary>
           {!workspace.invitations.length &&
             !workspace.transfers.length &&
@@ -383,7 +382,6 @@ export function TeamsWorkspace() {
             </div>
             <Link href={`/teams/${selected.team.id}`}>
               Public profile
-              <Icon name="arrow" />
             </Link>
           </div>
           <p>
@@ -435,7 +433,7 @@ export function TeamsWorkspace() {
               <details>
                 <summary>
                   Team settings
-                  <Icon name="arrow" />
+                  <DisclosureIcon />
                 </summary>
                 <form
                   className="auth-fields"
@@ -539,7 +537,7 @@ export function TeamsWorkspace() {
             <details>
               <summary>
                 Transfer ownership
-                <Icon name="arrow" />
+                <DisclosureIcon />
               </summary>
               <form
                 className="auth-fields"
@@ -596,7 +594,7 @@ export function TeamsWorkspace() {
           <details>
             <summary>
               Readiness & requirements
-              <Icon name="arrow" />
+              <DisclosureIcon />
             </summary>
             <TeamReadiness
               key={`${selected.team.id}-${selected.version}`}
@@ -607,7 +605,7 @@ export function TeamsWorkspace() {
           <details>
             <summary>
               Membership history
-              <Icon name="arrow" />
+              <DisclosureIcon />
             </summary>
             {(
               selected.membershipHistory ??
@@ -655,7 +653,6 @@ export function TeamsWorkspace() {
           </label>
           <button className="button secondary" disabled={busy}>
             Search teams
-            <Icon name="arrow" />
           </button>
         </form>
         <div className="catalogue-grid">
@@ -665,7 +662,6 @@ export function TeamsWorkspace() {
               <p>{t.gameName}</p>
               <Link href={`/teams/${t.id}`}>
                 View team
-                <Icon name="arrow" />
               </Link>
               {workspace && (
                 <button

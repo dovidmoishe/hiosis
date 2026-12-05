@@ -609,7 +609,6 @@ export function CompetitionWorkspace() {
           {selected.state !== "draft" && (
             <Link className="text-link" href={`/tournaments/${selected.id}`}>
               Open public tournament
-              <Icon name="arrow" />
             </Link>
           )}
           {selected.state === "draft" && (

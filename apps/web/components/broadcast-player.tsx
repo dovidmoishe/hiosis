@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { Room, RoomEvent, Track } from "livekit-client";
 import { competitionRequest as api, message } from "@/lib/competition-client";
 import type { StreamStatus } from "@/lib/public-types";
-import { Icon } from "./icons";
 const presentation: Record<string, { title: string; body: string }> = {
   ready: {
     title: "Getting ready.",
@@ -202,7 +201,6 @@ export function BroadcastPlayer({
         />
         {!connected && (
           <div className="public-video-placeholder">
-            <Icon name="arena" size={42} />
             <span className="eyebrow">HIOSIS / SPECTATOR FEED</span>
             <h2>{copy.title}</h2>
             {status?.state === "live" && (
@@ -212,7 +210,6 @@ export function BroadcastPlayer({
                 disabled={busy}
               >
                 {busy ? "Joining..." : "Watch live"}
-                <Icon name="arrow" />
               </button>
             )}
           </div>

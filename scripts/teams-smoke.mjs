@@ -144,7 +144,7 @@ try {
   await db
     .insert(schema.playerGameProfiles)
     .values(
-      [owner, member, newcomer].map((p) => ({
+      [member, newcomer].map((p) => ({
         userId: p.user.id,
         gameId: game.id,
       })),

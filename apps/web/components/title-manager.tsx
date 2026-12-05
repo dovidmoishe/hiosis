@@ -299,7 +299,6 @@ export function TitleManager() {
           </label>
           <button className="button" disabled={busy}>
             Save title
-            <Icon name="arrow" />
           </button>
         </form>
         {selected && selected.state !== "archived" && (

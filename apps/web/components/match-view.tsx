@@ -13,7 +13,6 @@ import { FixtureMarket } from "./fixture-market";
 import { BroadcastPlayer } from "./broadcast-player";
 import { PublicTime } from "./public-time";
 import { ShareMatch } from "./share-match";
-import { Icon } from "./icons";
 export function MatchViewContent({ initial }: { initial: MatchView }) {
   const [data, setData] = useState(initial),
     [unavailable, setUnavailable] = useState(false),
@@ -71,7 +70,6 @@ export function MatchViewContent({ initial }: { initial: MatchView }) {
     <div className="public-workspace">
       <Link className="public-back-link" href={`/tournaments/${event.id}`}>
         {event.name}
-        <Icon name="arrow" />
       </Link>
       <header className="public-match-heading">
         <div>
@@ -107,9 +105,9 @@ export function MatchViewContent({ initial }: { initial: MatchView }) {
           <BroadcastPlayer
             matchId={match.id}
             initialStatus={data.stream}
-          {match.format === "single_elimination" && <FixtureMarket key={match.id} id={match.id} slots={slots} preMatch={["scheduled","awaiting_attendance"].includes(match.state)} />}
             matchState={match.state}
           />
+          {match.format === "single_elimination" && <FixtureMarket key={match.id} id={match.id} slots={slots} preMatch={["scheduled","awaiting_attendance"].includes(match.state)} />}
           <section id="results" className="public-detail-section">
             <div className="public-section-heading">
               <h2>Match result</h2>
@@ -229,7 +227,6 @@ export function MatchViewContent({ initial }: { initial: MatchView }) {
             href={`/tournaments/${event.id}#standings`}
           >
             Tournament standings
-            <Icon name="arrow" />
           </Link>
           <p className="public-organiser">
             Stream status is separate from match play and official results.
