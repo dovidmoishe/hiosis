@@ -206,8 +206,9 @@ export class MatchOpsService {
       reason: string;
       replaceDrawId?: string;
     },
+    parent?: Tx,
   ) {
-    return this.database.db.transaction(async (tx) => {
+    return (parent ?? this.database.db).transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       const e = await this.event(tx, i.tournamentId);
       await this.access.resource(
@@ -352,8 +353,9 @@ export class MatchOpsService {
       revision: number;
       reason: string;
     },
+    parent?: Tx,
   ) {
-    return this.database.db.transaction(async (tx) => {
+    return (parent ?? this.database.db).transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       const e = await this.event(tx, i.tournamentId);
       await this.access.resource(
@@ -717,9 +719,10 @@ export class MatchOpsService {
       resource: string;
       reason: string;
     },
+    parent?: Tx,
   ) {
     i.resource = i.resource.trim().toLowerCase();
-    return this.database.db.transaction(async (tx) => {
+    return (parent ?? this.database.db).transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       const [lookup] = await tx
         .select()

@@ -6845,3 +6845,121 @@ void test('P18 private media retention honours competition review holds and dele
     .where(eq(schema.resultRevisions.id, f.result.id));
   assert.equal(history.state, 'verified');
 });
+
+void test('local duel setup requires verified staff and opens one event across concurrent clicks', async () => {
+  const previous = process.env.LOCAL_TOURNAMENT_SETUP;
+  const staff = await staffAccount(['admin:access', 'staff:manage']);
+  await database.db
+    .update(schema.users)
+    .set({ profileCompletedAt: new Date() })
+    .where(eq(schema.users.id, staff.userId));
+  const setup = () =>
+    request(app.getHttpServer())
+      .post('/api/v1/competitions/local-setup')
+      .set('Authorization', `Bearer ${staff.token}`)
+      .send({});
+  try {
+    delete process.env.LOCAL_TOURNAMENT_SETUP;
+    await setup().expect(404);
+    process.env.LOCAL_TOURNAMENT_SETUP = '1';
+    await setup().expect(403);
+    const challenge = await staff.options();
+    await staff
+      .verifyStaff(
+        challenge.challengeId,
+        staff.assertion(challenge.options.challenge),
+      )
+      .expect(200);
+    await setup().expect(409);
+    const [game] = await database.db
+      .insert(schema.games)
+      .values({
+        slug: 'lan-duel',
+        name: 'LAN Duel',
+        rosterMin: 1,
+        rosterMax: 1,
+        lineupSize: 1,
+        requiredActiveMembers: 1,
+        publishedAt: new Date(),
+        policy: {
+          catalogueVersion: 1,
+          formats: ['single_elimination'],
+          substitutes: 0,
+          inviteHours: 168,
+          transferHours: 24,
+        },
+      })
+      .returning();
+    await database.db.insert(schema.eligibilityPolicies).values({
+      gameId: game.id,
+      revision: 1,
+      createdBy: staff.userId,
+      requirements: REQUIREMENTS,
+      publishedAt: new Date(),
+    });
+    const [first, second] = await Promise.all([setup(), setup()]);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.deepEqual(second.body, first.body);
+    assert.equal(first.body.state, 'registration_open');
+    const events = await database.db
+      .select()
+      .from(schema.tournaments)
+      .where(eq(schema.tournaments.gameId, game.id));
+    assert.equal(events.length, 1);
+    assert.equal(events[0].capacity, 2);
+    assert.equal(events[0].version, 3);
+    // The first team's application can outlive the original rehearsal window.
+    const advance = () =>
+      request(app.getHttpServer())
+        .post('/api/v1/competitions/local-fixture')
+        .set('Authorization', `Bearer ${staff.token}`)
+        .send({});
+    for (const name of ['Falcon', 'Zanta']) {
+      const waiting = await advance().expect(200);
+      assert.ok(waiting.body.missing.includes(name));
+      const player = await p07Player(game.id);
+      const team = await p07Team(player, game.id, name);
+      await request(app.getHttpServer())
+        .post('/api/v1/competitions/apply')
+        .set('Authorization', `Bearer ${player.token}`)
+        .send({
+          id: first.body.id,
+          teamId: team.id,
+          rosterUserIds: [player.userId],
+        })
+        .expect(200);
+    }
+    const elapsed = new Date(Date.now() - 60000);
+    await database.db
+      .update(schema.tournaments)
+      .set({
+        state: 'registration_closed',
+        registrationClosesAt: elapsed,
+        participantLockAt: elapsed,
+        startsAt: elapsed,
+      })
+      .where(eq(schema.tournaments.id, first.body.id));
+    await setup().expect(200);
+    const [ready, retry] = await Promise.all([advance(), advance()]);
+    assert.equal(ready.status, 200, JSON.stringify(ready.body));
+    assert.ok(ready.body.matchId);
+    assert.deepEqual(retry.body, ready.body);
+    const matches = await database.db
+      .select()
+      .from(schema.matches)
+      .where(eq(schema.matches.tournamentId, first.body.id));
+    assert.equal(matches.length, 1);
+    const [rescheduled] = await database.db
+      .select()
+      .from(schema.tournaments)
+      .where(eq(schema.tournaments.id, first.body.id));
+    assert.ok(rescheduled.startsAt > elapsed);
+    assert.equal(
+      matches[0].scheduledAt?.getTime(),
+      rescheduled.startsAt.getTime(),
+    );
+  } finally {
+    if (previous === undefined) delete process.env.LOCAL_TOURNAMENT_SETUP;
+    else process.env.LOCAL_TOURNAMENT_SETUP = previous;
+  }
+});

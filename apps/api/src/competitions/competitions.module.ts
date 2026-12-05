@@ -1,3 +1,4 @@
+import { MatchOpsModule } from '../match-ops/match-ops.module';
 import { PublicModule } from '../public/public.module';
 import {
   Module,
@@ -117,6 +118,16 @@ class CompetitionsController {
     return this.service.detail(id);
   }
   @Get('manage/:id') @UseGuards(PrincipalGuard) manage(
+  @Post('local-fixture') @HttpCode(200) @UseGuards(PrincipalGuard) localFixture(
+    @Req() r: PrincipalRequest,
+  ) {
+    return this.service.prepareLanFixture(principal(r));
+  }
+  @Post('local-setup') @HttpCode(200) @UseGuards(PrincipalGuard) localSetup(
+    @Req() r: PrincipalRequest,
+  ) {
+    return this.service.setupLanDuel(principal(r));
+  }
     @Req() r: PrincipalRequest,
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
@@ -183,3 +194,4 @@ class CompetitionsController {
   exports: [CompetitionsService],
 })
 export class CompetitionsModule {}
+    MatchOpsModule,
