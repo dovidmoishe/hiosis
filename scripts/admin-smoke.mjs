@@ -92,7 +92,24 @@ try{
   const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
   const pair=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   await cdp.send('WebAuthn.addCredential',{authenticatorId,credential:{credentialId:credentialId.toString('base64'),isResidentCredential:true,rpId:'localhost',privateKey:pair.privateKey.export({type:'pkcs8',format:'der'}).toString('base64'),userHandle:randomBytes(16).toString('base64'),signCount:0}});
-  await page.getByRole('button',{name:'Verify passkey'}).click();await page.getByRole('heading',{name:'Control room.',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Verify passkey', exact:true}).click();
+  const prompt = page.getByRole('button',{name:'Open passkey prompt'});
+  await prompt.waitFor();
+  assert.equal(verified, false);
+  const issuedChallenge = challenge;
+  await page.evaluate(() => {
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    Object.defineProperty(navigator.credentials, 'get', {configurable:true, value: (...args) => {
+      Object.defineProperty(navigator.credentials, 'get', {configurable:true, value:get});
+      throw new DOMException('Dismissed', 'NotAllowedError');
+    }});
+  });
+  await prompt.click();
+  await page.getByText(/Passkey approval did not finish/).waitFor();
+  assert.equal(verified, false);
+  await prompt.click();
+  await page.getByRole('heading',{name:'Control room.',exact:true}).waitFor();
+  assert.equal(challenge, issuedChallenge);
   assert.equal(await page.getByRole('navigation',{name:'Administration'}).getByRole('link',{name:'Overview',exact:true}).getAttribute('aria-current'),'page');
   assert.ok(!(await page.content()).includes(token));
   await mkdir(`${root}.local/verification`,{recursive:true});

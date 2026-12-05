@@ -62,6 +62,7 @@ export function MatchOperations() {
     [draws, setDraws] = useState<Draw[]>([]),
     [entries, setEntries] = useState<{ id: string; name: string }[]>([]),
     [order, setOrder] = useState<string[]>([]),
+    [selectedMatch, setSelectedMatch] = useState(""),
     [detail, setDetail] = useState<Detail | null>(null),
     [mine, setMine] = useState<
       {
@@ -84,6 +85,7 @@ export function MatchOperations() {
       .then((d) => setMine(d.items))
       .catch(() => {});
     const clear = () => {
+      setSelectedMatch("");
       setDetail(null);
       setDraws([]);
       setEntries([]);
@@ -94,6 +96,7 @@ export function MatchOperations() {
     return () => window.removeEventListener("hiosis:session-expired", clear);
   }, []);
   async function load(id: string) {
+    setSelectedMatch("");
     setEvent(id);
     setDetail(null);
     setSchedule(null);
@@ -118,6 +121,7 @@ export function MatchOperations() {
     }
   }
   async function match(id: string) {
+    setSelectedMatch(id);
     setDetail(null);
     try {
       setDetail(await api<Detail>("operations", `match/${id}`));
@@ -164,7 +168,10 @@ export function MatchOperations() {
         <div role="alert" className="auth-error">
           {error}
           <VerifyStaff
-            onVerified={() => (eventId ? void load(eventId) : undefined)}
+            onVerified={() => {
+              if (selectedMatch) void match(selectedMatch);
+              else if (eventId) void load(eventId);
+            }}
           />
         </div>
       )}

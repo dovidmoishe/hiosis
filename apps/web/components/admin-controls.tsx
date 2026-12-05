@@ -22,6 +22,16 @@ export function VerifyStaff({onVerified}: {onVerified?:()=>void} = {}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [request, setRequest] = useState<{
+    id: string;
+    options: PublicKeyCredentialRequestOptions;
+    expires: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!request || busy) return;
+    const timer = setTimeout(() => setRequest(null), Math.max(0, request.expires - Date.now()));
+    return () => clearTimeout(timer);
+  }, [request, busy]);
   async function post(path: string, input: unknown) {
     const response = await fetch(`/api/admin/${path}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: AbortSignal.timeout(30_000) });
     const data = await response.json();
@@ -32,16 +42,31 @@ export function VerifyStaff({onVerified}: {onVerified?:()=>void} = {}) {
     setBusy(true); setError('');
     try {
       if (!window.PublicKeyCredential || !PublicKeyCredential.parseRequestOptionsFromJSON) throw new Error('Use a current Chrome or Edge browser to verify your passkey.');
-      const { challengeId, options } = await post('verify/options', {});
-      const credential = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) }) as PublicKeyCredential | null;
-      if (!credential) throw new Error('No passkey was selected. Try again.');
-      await post('verify', { challengeId, response: credential.toJSON() });
+      if (!request || Date.now() >= request.expires) {
+        setRequest(null);
+        const started = Date.now();
+        const { challengeId, options } = await post('verify/options', {});
+        setRequest({
+          id: challengeId,
+          options: PublicKeyCredential.parseRequestOptionsFromJSON(options),
+          expires: started + Math.min(options.timeout ?? 60000, 60000),
+        });
+        return;
+      }
+      // Open the native chooser directly from the click, before any network await.
+      const credential = await navigator.credentials.get({ publicKey: request.options }) as PublicKeyCredential | null;
+      if (!credential) throw new Error('No passkey selected. Choose the passkey you enrolled for this site.');
+      setRequest(null);
+      await post('verify', { challengeId: request.id, response: credential.toJSON() });
       router.refresh(); onVerified?.();
     } catch (error) {
-      setError(error instanceof DOMException && error.name === 'NotAllowedError' ? 'Passkey check cancelled or timed out. Try again.' : error instanceof Error ? error.message : 'Unable to verify staff access. Try again.');
+      setError(error instanceof DOMException && error.name === 'NotAllowedError' ? `Passkey approval did not finish. Open ${window.location.host} in the browser where you saved the passkey, or choose the device that holds it.` : error instanceof Error ? error.message : 'Unable to verify staff access. Try again.');
     } finally { setBusy(false); }
   }
-  return <>{error && <p className="auth-error" role="alert">{error}</p>}<button className="button" onClick={() => void verify()} disabled={busy}>{busy ? 'Verifying...' : 'Verify passkey'}<Icon name="passkey"/></button></>;
+  const label = request
+    ? busy ? 'Waiting for passkey…' : 'Open passkey prompt'
+    : busy ? 'Verifying…' : 'Verify passkey';
+  return <>{error && <p className="auth-error" role="alert">{error}</p>}<button className="button" onClick={() => void verify()} disabled={busy}>{label}<Icon name="passkey"/></button></>;
 }
 
 export function AdminSessionBoundary({ until, children }: { until: string; children: React.ReactNode }) {
