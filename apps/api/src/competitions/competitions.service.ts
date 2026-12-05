@@ -743,7 +743,83 @@ export class CompetitionsService {
     const rules = await this.database.db.transaction((tx) =>
       this.rule(tx, id, false),
     );
-    return { event, rules };
+    const automation = await this.marketSettings(this.database.db, id);
+    const [prizePayment] = await this.database.db
+      .select({
+        status: s.tournamentPrizePayments.status,
+        reason: s.tournamentPrizePayments.reason,
+        signature: s.tournamentPrizePayments.signature,
+        snapshot: s.tournamentPrizePayments.snapshotId,
+        recipients: s.tournamentPrizePayments.recipients,
+        amounts: s.tournamentPrizePayments.amounts,
+      })
+      .from(s.tournamentPrizePayments)
+      .where(eq(s.tournamentPrizePayments.tournamentId, id));
+    return { event, rules, automation, prizePayment: prizePayment ?? null };
+  }
+  private async marketSettings(db: Pick<Tx, 'execute'>, id: string) {
+    const {
+      rows: [settings],
+    } =
+      await db.execute(sql`select enabled,lead_hours as "leadHours",seed,budget,
+      (select coalesce(sum(seed),0)::text from fixture_funding where tournament_id=${id}) as committed, funding_issue as issue,
+      (select coalesce(json_agg(json_build_object('id',m.id,'ordinal',m.ordinal,'cutoff',to_timestamp(f.cutoff_seconds)) order by m.ordinal),'[]'::json)
+       from fixture_funding f join matches m on m.id=f.match_id
+       where f.tournament_id=${id} and f.seed>0 and f.signed_transaction is null and m.started_at is null
+         and m.state in ('scheduled','awaiting_attendance') and floor(extract(epoch from m.scheduled_at)) is distinct from f.cutoff_seconds) as reviews
+      from market_automation where tournament_id=${id}`);
+    return settings ?? null;
+  }
+  async saveMarketSettings(
+    a: Principal,
+    i: {
+      id: string;
+      enabled: boolean;
+      leadHours: number;
+      seed: number;
+      budget: number;
+    },
+  ) {
+    if (i.budget < i.seed)
+      throw new BadRequestException('Budget must cover at least one fixture');
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      await this.lock(tx, i.id);
+      await this.access.resource(
+        a,
+        'tournament:manage',
+        { type: 'tournament', id: i.id },
+        tx,
+      );
+      await tx.execute(
+        sql`select tournament_id from market_automation where tournament_id=${i.id} for update`,
+      );
+      const current = await this.marketSettings(tx, i.id);
+      if (Number(current?.committed ?? 0) > i.budget)
+        throw new ConflictException('Budget must cover all committed funding');
+      const values = {
+        enabled: i.enabled,
+        leadHours: i.leadHours,
+        seed: i.seed,
+        budget: i.budget,
+      };
+      await tx
+        .insert(s.marketAutomation)
+        .values({ tournamentId: i.id, ...values })
+        .onConflictDoUpdate({
+          target: s.marketAutomation.tournamentId,
+          set: { ...values, fundingIssue: null },
+        });
+      await this.log(
+        tx,
+        a,
+        i.id,
+        'market_settings',
+        'Updated Devnet market automation',
+        values,
+      );
+      return this.marketSettings(tx, i.id);
+    });
   }
   async detail(id: string) {
     const { event, rules, requirements, organiser } =
@@ -760,6 +836,7 @@ export class CompetitionsService {
       capacity?: number;
       closesAt?: string;
     },
+    parent?: Tx,
   ) {
     const reason = this.reason(i.reason);
     return (parent ?? this.database.db).transaction(async (tx) => {
@@ -836,7 +913,6 @@ export class CompetitionsService {
       } else if (i.action === 'lock') {
         if (e.state !== 'registration_closed')
           throw new ConflictException('Close and review applications first');
-    parent?: Tx,
         const pending = await tx
           .select()
           .from(s.applications)
@@ -1207,6 +1283,7 @@ export class CompetitionsService {
       reason: string;
       offerId?: string;
     },
+    parent?: Tx,
   ) {
     const reason = this.reason(i.reason);
     return (parent ?? this.database.db).transaction(async (tx) => {
@@ -1283,7 +1360,6 @@ export class CompetitionsService {
           .update(s.entries)
           .set({ releasedAt: now, releaseReason: reason })
           .where(
-    parent?: Tx,
             and(
               eq(s.entries.applicationId, app.id),
               isNull(s.entries.releasedAt),

@@ -1,3 +1,4 @@
+import { MarketsModule } from './markets/markets.module';
 import { RecordsModule } from './records/records.module';
 import { LifecycleModule } from './lifecycle/lifecycle.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -28,6 +29,7 @@ import { AdminModule } from './admin/admin.module';
     TeamsModule,
     CompetitionsModule,
     MatchOpsModule,
+    MarketsModule,
     BroadcastModule,
     PublicModule,
     ReviewsModule,

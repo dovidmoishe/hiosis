@@ -14,6 +14,7 @@ import type { INestApplication } from '@nestjs/common';
 import { IsString, Length } from 'class-validator';
 import request from 'supertest';
 import type { App } from 'supertest/types';
+import { CompetitionsService } from '../src/competitions/competitions.service';
 import { AppModule } from '../src/app.module';
 import { DatabaseService } from '../lib/db/database.service';
 import { WorkService } from '../src/infrastructure/work.service';
@@ -332,4 +333,110 @@ void test('retry exhaustion becomes visible and API errors do not expose databas
     .expect(503);
   assert.ok(!JSON.stringify(response.body).includes('password'));
   database.db.execute = original;
+});
+
+void test('market routes validate base units and require authentication before transaction preparation', async () => {
+  const http = request(app.getHttpServer());
+  await http.post('/api/v1/competitions/market-settings').send({}).expect(401);
+  const path = '/api/v1/matches/' + randomUUID() + '/market';
+  await http.get(path).expect(404);
+  await http
+    .get(path + '/quote')
+    .query({ side: 'yes', direction: 'buy', gross: '1.5' })
+    .expect(400);
+  await http
+    .post(path + '/transaction')
+    .send({})
+    .expect(401);
+  await http
+    .post(path + '/teams/' + randomUUID() + '/wallet')
+    .send({})
+    .expect(401);
+});
+
+void test('fixture market settings require tournament authority and a budget covering the seed', async () => {
+  const service = app.get(CompetitionsService);
+  const [game] = await database.db
+    .insert(schema.games)
+    .values({
+      slug: randomUUID(),
+      name: 'Rehearsal',
+      rosterMin: 1,
+      rosterMax: 2,
+      lineupSize: 1,
+      requiredActiveMembers: 1,
+      policy: {},
+    })
+    .returning();
+  const tomorrow = new Date(Date.now() + 86400000);
+  const [event] = await database.db
+    .insert(schema.tournaments)
+    .values({
+      gameId: game.id,
+      ownerId: actorId,
+      category: 'community',
+      name: 'Rehearsal',
+      slug: randomUUID(),
+      description: 'Integration test',
+      capacity: 2,
+      registrationOpensAt: new Date(),
+      registrationClosesAt: tomorrow,
+      participantLockAt: tomorrow,
+      startsAt: tomorrow,
+    })
+    .returning();
+  const actor = async (userId: string) => {
+    const [identity] = await database.db
+      .insert(schema.authIdentities)
+      .values({
+        userId,
+        turnkeyOrganisationId: randomUUID(),
+        turnkeyUserId: randomUUID(),
+      })
+      .returning();
+    const [session] = await database.db
+      .insert(schema.authSessions)
+      .values({
+        userId,
+        identityId: identity.id,
+        tokenHash: randomUUID(),
+        providerSessionHash: randomUUID(),
+        publicKey: randomUUID(),
+        staffVerifiedUntil: tomorrow,
+        expiresAt: tomorrow,
+      })
+      .returning();
+    return { userId, sessionId: session.id, capabilities: new Set<string>() };
+  };
+  const owner = await actor(actorId),
+    outsider = await actor(otherId);
+  const settings = {
+    id: event.id,
+    enabled: true,
+    leadHours: 72,
+    seed: 10,
+    budget: 20,
+  };
+  await assert.rejects(service.saveMarketSettings(outsider, settings), {
+    status: 403,
+  });
+  assert.deepEqual(await service.saveMarketSettings(owner, settings), {
+    enabled: true,
+    leadHours: 72,
+    seed: 10,
+    budget: 20,
+    committed: '0',
+    issue: null,
+    reviews: [],
+  });
+  await assert.rejects(
+    service.saveMarketSettings(owner, { ...settings, budget: 5 }),
+    { status: 400 },
+  );
+  const saved = await service.saveMarketSettings(owner, {
+    ...settings,
+    enabled: false,
+    leadHours: 48,
+  });
+  assert.equal(saved?.enabled, false);
 });
