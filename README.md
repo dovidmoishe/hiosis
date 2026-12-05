@@ -19,6 +19,12 @@ Use Node.js 24 and the pnpm version pinned in `package.json`. From this reposito
 
 For custom signup/login and Solana wallets, set `TURNKEY_ORGANIZATION_ID`, `TURNKEY_API_PUBLIC_KEY`, and `TURNKEY_API_PRIVATE_KEY` together in `apps/api/.env`. Leaving all three blank keeps account access unavailable while public pages work. Keep `WEB_ORIGIN` consistent between the apps and the browser hostname. Provider policies, passkey setup, failure recovery and live verification are documented in [docs/AUTHENTICATION.md](docs/AUTHENTICATION.md). Credentials have been deferred by the user; live Turnkey acceptance remains open.
 
+### Run the local app and market smoke test
+
+With a local PostgreSQL database configured above, run `pnpm build` and then `node scripts/local-app.mjs`. Open http://localhost:4300. The launcher applies reviewed migrations, starts the web app and API on loopback ports 4300 and 4301, and stops both on Ctrl+C. Database records persist across restarts. Configured Turnkey sign-in and Solana Devnet trades still require internet access.
+
+In another terminal, run `node scripts/public-watch-smoke.mjs`. It uses a disposable PostgreSQL database, opens a scheduled fixture in Chromium, and exercises buy, sell and confirmation recovery with simulated signing and chain responses. The database role needs permission to create test databases. The test uses installed Chrome on macOS or Windows, Playwright Chromium, or the binary set in `PLAYWRIGHT_CHROMIUM_EXECUTABLE`.
+
 ## Verification
 
 - `pnpm verify`: both apps' lint, TypeScript, unit/contract checks, generated PostgreSQL constraint tests, and production builds.
@@ -94,3 +100,14 @@ See [docs/PUBLIC_COMPETITIONS.md](docs/PUBLIC_COMPETITIONS.md) for visibility, p
 See [docs/MVP_WORKFLOWS.md](docs/MVP_WORKFLOWS.md) and [docs/LAUNCH_RUNBOOK.md](docs/LAUNCH_RUNBOOK.md) for rules, commands and deferred acceptance. `pnpm smoke:mvp` exercises production UI/API/database score, final, award and history paths with synthetic initial identities. `pnpm smoke:backup` rehearses an encrypted disposable PostgreSQL dump/restore using compatible client utilities. These checks do not establish real Turnkey, LiveKit, Resend, production storage, Solana publication or deployed recovery/availability.
 
 [docs/ACCEPTANCE_STATUS.md](docs/ACCEPTANCE_STATUS.md) maps all 35 PRD acceptance criteria to local checks and deferred operational evidence.
+
+### Test with a second device on the LAN
+
+On macOS, use the Mac's Bonjour name and Wi-Fi IPv4 address (for example, `scutil --get LocalHostName` and `ipconfig getifaddr en0`). With local PostgreSQL running and both apps built, generate the certificate once and start the listener:
+
+```sh
+sh scripts/lan-certificate.sh macbook-pro.local
+node scripts/local-app.mjs --lan macbook-pro.local 192.168.1.91
+```
+
+Substitute your hostname and address. Share only the public `Immortalz-LAN.cer` under `.local/lan/<hostname>/` with the testers. Install and trust it on each device, then open the printed HTTPS hostname on the same Wi-Fi. The certificate is valid for 89 days. The LAN launcher uses the configured local database and a separate loopback API on port 4311. Stop it with Ctrl+C. Remove the test CA from devices when finished.

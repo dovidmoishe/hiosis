@@ -7,6 +7,7 @@
   },
   "scripts": {
     "dev": "pnpm --parallel --filter @immortalz/api --filter @immortalz/web dev",
+    "local": "node scripts/local-app.mjs",
     "dev:api": "pnpm --filter @immortalz/api dev",
     "dev:web": "pnpm --filter @immortalz/web dev",
     "build": "pnpm -r build",
