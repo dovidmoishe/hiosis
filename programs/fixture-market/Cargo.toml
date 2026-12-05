@@ -1,0 +1,22 @@
+[package]
+name = "fixture-market"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+borsh = { version = "=1.5.7", features = ["derive"] }
+pinocchio = "0.9"
+pinocchio-system = "0.3"
+pinocchio-token = "0.4"
+sha2 = { version = "=0.10.9", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
+
+[profile.release]
+overflow-checks = true
+lto = true
