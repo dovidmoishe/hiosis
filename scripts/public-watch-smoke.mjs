@@ -1,7 +1,8 @@
+import { rehearseTicket } from "./fixture-ticket-rehearsal.mjs";
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { strict as assert } from "node:assert";
@@ -19,13 +20,13 @@ const apiRequire = createRequire(
 const webRequire = createRequire(
   new URL("../apps/web/package.json", import.meta.url),
 );
-apiRequire("dotenv").config({ path: `${apiDir}.env`, quiet: true });
+
 const { Pool } = apiRequire("pg");
 const { drizzle } = apiRequire("drizzle-orm/node-postgres");
 const { migrate } = apiRequire("drizzle-orm/node-postgres/migrator");
 const { eq } = apiRequire("drizzle-orm");
 const schema = apiRequire(`${apiDir}dist/lib/db/schema.js`);
-const address = new URL(process.env.DATABASE_URL);
+const address = new URL(process.env.DATABASE_URL ?? apiRequire("dotenv").parse(readFileSync(`${apiDir}.env`)).DATABASE_URL);
 assert.notEqual(process.env.NODE_ENV, "production");
 assert.ok(
   ["localhost", "127.0.0.1", "[::1]"].includes(address.hostname),
@@ -209,12 +210,14 @@ try {
     },
   );
   await ready(`${origin}/competitions`);
-  const chrome = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+  const chrome = process.platform === "darwin"
+    ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    : "C:/Program Files/Google/Chrome/Application/chrome.exe";
   browser = await chromium.launch({
     headless: true,
     executablePath:
       process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ??
-      (process.platform === "win32" && existsSync(chrome) ? chrome : undefined),
+      (existsSync(chrome) ? chrome : undefined),
   });
   const context = await browser.newContext();
   await context.addCookies([
@@ -558,6 +561,7 @@ try {
       { exact: true },
     )
     .waitFor();
+  await rehearseTicket(anonymous, audience.url(), [team.id,team2.id]);
   assert.ok(!(await audience.content()).includes("PRIVATE17"));
   assert.equal(
     await audience.getByRole("cell", { name: "999", exact: true }).count(),

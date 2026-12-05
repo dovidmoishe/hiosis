@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiBase } from "./environment.mjs";
 export function competitionGateway(
   domain:
+    | "matches"
     | "teams"
     | "eligibility"
     | "competitions"
@@ -51,7 +52,7 @@ export function competitionGateway(
                 : domain === "operations"
                   ? ["draft", "rebalance", "publish", "schedule", "command"]
                   : domain === "competitions"
-                    ? ["save", "season", "transition", "apply", "admission", ...(process.env.LOCAL_TOURNAMENT_SETUP === "1" ? ["local-setup", "local-fixture"] : [])]
+                    ? ["save", "market-settings", "season", "transition", "apply", "admission", ...(process.env.LOCAL_TOURNAMENT_SETUP === "1" ? ["local-setup", "local-fixture"] : [])]
                     : domain === "teams"
                       ? ["create", "command", "staff-rosters", "substitute"]
                       : [
@@ -77,7 +78,8 @@ export function competitionGateway(
   ) {
     const path = (await context.params).path.join("/");
     const write = request.method === "POST";
-    const publicRead =
+    const marketRead = new RegExp(`^${uuid}/market(?:/quote)?$`, "i").test(path);
+    const publicRead = domain === "matches" ? !write && marketRead :
       (domain === "broadcast" && write && path === "playback") ||
       (!write &&
         domain === "lifecycle" &&
@@ -96,7 +98,9 @@ export function competitionGateway(
                   ? path === "discover" ||
                     new RegExp(`^public/${uuid}$`, "i").test(path)
                   : ["policies", "qualifiers"].includes(path)));
-    if (
+    if (domain === "matches") {
+      if (write ? !new RegExp(`^${uuid}/market/(?:transaction|claim|team-claim)$`, "i").test(path) : !marketRead) return fail(404,"Not found");
+    } else if (
       write
         ? !writes.has(path)
         : !reads.has(path) &&
@@ -127,7 +131,7 @@ export function competitionGateway(
       if (
         write ||
         keys.has(key) ||
-        !["offset", "gameId", "query"].includes(key) ||
+        (domain === "matches" ? !path.endsWith("/quote") || !["side","direction","gross"].includes(key) || value.length>20 : !["offset", "gameId", "query"].includes(key)) ||
         (key === "offset" &&
           (!/^\d+$/.test(value) || Number(value) > 1000000)) ||
         (key === "gameId" && !new RegExp(`^${uuid}$`, "i").test(value)) ||

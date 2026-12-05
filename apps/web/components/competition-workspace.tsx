@@ -1,4 +1,5 @@
 "use client";
+import { MarketSettings } from "./market-settings";
 import { LateEntryForm } from "./late-entry-form";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -604,6 +605,7 @@ export function CompetitionWorkspace() {
       {selected && (
         <section className="catalogue-profile">
           <h2>{selected.name}</h2>
+          {managed.some(e => e.id === selected.id) && <MarketSettings key={selected.id} id={selected.id} />}
           {selected.state !== "draft" && (
             <Link className="text-link" href={`/tournaments/${selected.id}`}>
               Open public tournament

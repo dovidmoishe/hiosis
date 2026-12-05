@@ -9,6 +9,7 @@ import {
   slotLabel,
   stateLabel,
 } from "@/lib/public-types";
+import { FixtureMarket } from "./fixture-market";
 import { BroadcastPlayer } from "./broadcast-player";
 import { PublicTime } from "./public-time";
 import { ShareMatch } from "./share-match";
@@ -106,6 +107,7 @@ export function MatchViewContent({ initial }: { initial: MatchView }) {
           <BroadcastPlayer
             matchId={match.id}
             initialStatus={data.stream}
+          {match.format === "single_elimination" && <FixtureMarket key={match.id} id={match.id} slots={slots} preMatch={["scheduled","awaiting_attendance"].includes(match.state)} />}
             matchState={match.state}
           />
           <section id="results" className="public-detail-section">
