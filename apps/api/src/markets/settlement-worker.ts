@@ -13,6 +13,7 @@ import {
 import { sql } from 'drizzle-orm';
 import { DatabaseService } from '../../lib/db/database.service';
 import { PrizePaymentWorker } from './prize-payments';
+import { settlementResult } from './settlement-result';
 import { OpeningWorker } from './opening-worker';
 import { OpeningChain } from './opening-chain';
 import { MarketsService } from './markets.service';
@@ -117,8 +118,12 @@ async function main() {
             let action: string;
             let signature: string | null = null;
             if (s.phase === 'settled') {
-              if (s.outcome !== 'yes' && s.outcome !== 'no') return;
-              const winner = s.wallets[s.outcome === 'yes' ? 0 : 1];
+              if (!s.outcome) return;
+              // The program ignores the team account for a void distribution.
+              const winner =
+                s.outcome === 'void'
+                  ? s.creator
+                  : s.wallets[s.outcome === 'yes' ? 0 : 1];
               if (!s.distributed)
                 signature = await send([
                   createAta(creator.publicKey, winner, s.collateral),
@@ -136,33 +141,18 @@ async function main() {
               signature = await send([ix(creator.publicKey, Buffer.from([3]))]);
               action = 'closed';
             } else {
-              const verified = await tx.execute<{
-                revision: number;
-                position: number;
-              }>(sql`
-                select r.revision,p.position from result_revisions r join matches m on m.id=r.match_id
-                join rule_versions v on v.id=r.rule_version_id join stages st on st.id=m.stage_id
-                join result_scores rs on rs.result_revision_id=r.id join match_participants p on p.id=rs.participant_id and p.match_id=m.id
-                where r.match_id=${id} and m.state='completed' and r.state='verified' and r.verified_by is not null
-                and st.state not in ('paused','cancelled') and rs.outcome='win'
-                and coalesce((v.rules->>'appealMinutes')::int,30)>=1
-                and now() >= r.verified_at + make_interval(mins=>coalesce((v.rules->>'appealMinutes')::int,30))
-                and not exists(select 1 from disputes d where d.tournament_id=r.tournament_id and d.state in ('open','under_review','escalated'))
-                and not exists(select 1 from result_revisions newer where newer.match_id=m.id and newer.revision>r.revision and newer.state<>'rejected')`);
-              const result =
-                verified.rows.length === 1 ? verified.rows[0] : null;
-              const side =
-                result?.position === 1
-                  ? 'yes'
-                  : result?.position === 2
-                    ? 'no'
-                    : null;
-              if (!result || !side) return;
-              const revision = BigInt(result.revision);
+              const result = await settlementResult(
+                tx,
+                id,
+                binding.matchState,
+                s,
+              );
+              if (!result) return;
+              const { side, revision } = result;
               const payload = (tag: number) => {
                 const b = Buffer.alloc(10);
                 b[0] = tag;
-                b[1] = side === 'yes' ? 0 : 1;
+                b[1] = side === 'void' ? 2 : side === 'yes' ? 0 : 1;
                 b.writeBigUInt64LE(revision, 2);
                 return b;
               };

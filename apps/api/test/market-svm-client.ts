@@ -7,7 +7,8 @@ import { fundingTransaction } from '../src/markets/opening-chain';
 import { Connection, Keypair, PublicKey } from '@solana/web3.js';
 import { MarketClient } from '../src/markets/client';
 interface Input {
-  mode?: 'fund' | 'prize';
+  mode?: 'fund' | 'prize' | 'claim';
+  owners?: Record<string, string>;
   reviewer?: string;
   program: string;
   creator: string;
@@ -40,13 +41,17 @@ async function run() {
       if (req.method === 'getMultipleAccounts') {
         result = {
           context: ctx,
-          value: req.params[0].map((k) => ({
-            owner: input.program,
-            lamports: 10_000_000,
-            executable: false,
-            data: [input.accounts[k], 'base64'],
-            rentEpoch: 0,
-          })),
+          value: req.params[0].map((k) =>
+            input.accounts[k]
+              ? {
+                  owner: input.owners?.[k] ?? input.program,
+                  lamports: 10_000_000,
+                  executable: false,
+                  data: [input.accounts[k], 'base64'],
+                  rentEpoch: 0,
+                }
+              : null,
+          ),
         };
       } else {
         assert.equal(req.method, 'getLatestBlockhash');
@@ -66,6 +71,21 @@ async function run() {
     new PublicKey(input.creator),
     new PublicKey(input.mint),
   );
+  if (input.mode === 'claim') {
+    const { transaction, amount } = await client.claimTransaction(
+      input,
+      new PublicKey(input.trader),
+    );
+    process.stdout.write(
+      JSON.stringify({
+        tx: transaction
+          .serialize({ requireAllSignatures: false })
+          .toString('base64'),
+        amount: amount.toString(),
+      }),
+    );
+    return;
+  }
   if (input.mode === 'prize') {
     const tx = prizeTransaction(
       client,

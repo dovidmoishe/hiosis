@@ -183,5 +183,58 @@ class ClientParity(unittest.TestCase):
             self.assertEqual(cash_before - f.balance(cash), sign * int(result["cash"]))
 
 
+        # Move both positions to a wallet that paid no fees. The buyer retains
+        # the fee receipt even after its token accounts are empty.
+        from solders.keypair import Keypair
+        holder = Keypair()
+        f.vm.airdrop(holder.pubkey(), 100_000_000)
+        positions = []
+        redeemable = 0
+        for mint in mints:
+            position = Pubkey.find_program_address(
+                [bytes(holder.pubkey()), bytes(TOKEN), bytes(mint)], associated
+            )[0]
+            f.vm.set_account(position, f.vm.get_account(f.account(mint, holder.pubkey(), 0)))
+            tokens = f.balance(ata(mint))
+            move = Instruction(TOKEN, pack("<BQ", 3, tokens), [
+                AccountMeta(ata(mint), False, True), AccountMeta(position, False, True),
+                AccountMeta(trader, True, False)])
+            res = f.vm.send_transaction(Transaction.new_signed_with_payer(
+                [move], trader, [f.trader], f.vm.latest_blockhash()))
+            self.assertNotIsInstance(res, FailedTransactionMetadata, str(res))
+            positions.append(position)
+            redeemable += tokens // 2
+
+        f.call(f.creator, bytes([3]), target=market)
+        f.call(f.creator, pack("<BBQ", 6, 2, 1), target=market)
+        f.advance(expiry + 300)
+        f.call(f.reviewer, pack("<BBQ", 8, 2, 1), target=market)
+        receipt = f.pda(b"fees", bytes(market), bytes(trader))
+        fees = int.from_bytes(f.vm.get_account(receipt).data, "little")
+        self.assertGreater(fees, 0)
+        for signer, expected in [(holder, redeemable), (f.trader, fees)]:
+            keys = [market, pool, receipt, *positions, *map(ata, mints)]
+            data.update(mode="claim", trader=str(signer.pubkey()),
+                        blockhash=str(f.vm.latest_blockhash()),
+                        accounts={str(k): base64.b64encode(f.vm.get_account(k).data).decode() for k in keys},
+                        owners={str(k): str(f.vm.get_account(k).owner) for k in keys})
+            claim = json.loads(subprocess.check_output(
+                [api / "node_modules/.bin/tsx", "test/market-svm-client.ts"],
+                cwd=api, input=json.dumps(data).encode()))
+            self.assertEqual(int(claim["amount"]), expected)
+            destination = cash_ata(signer.pubkey())
+            before = f.balance(destination) if f.vm.get_account(destination) else 0
+            tx = Transaction.from_bytes(base64.b64decode(claim["tx"]))
+            tx.sign([signer], f.vm.latest_blockhash())
+            res = f.vm.send_transaction(tx)
+            self.assertNotIsInstance(res, FailedTransactionMetadata, str(res))
+            self.assertEqual(f.balance(destination) - before, expected)
+            f.vm.expire_blockhash()
+            tx.sign([signer], f.vm.latest_blockhash())
+            self.assertIsInstance(f.vm.send_transaction(tx), FailedTransactionMetadata)
+        self.assertEqual([f.balance(p) for p in positions], [0, 0])
+        self.assertEqual(int.from_bytes(f.vm.get_account(receipt).data, "little"), 0)
+
+
 if __name__ == "__main__":
     unittest.main(defaultTest="ClientParity")

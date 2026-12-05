@@ -3,6 +3,7 @@ import {
   openingTerms,
   openingNotice,
 } from '../src/markets/opening-worker';
+import { settlementResult } from '../src/markets/settlement-result';
 import { fundingTransaction } from '../src/markets/opening-chain';
 import {
   PrizePaymentWorker,
@@ -1210,3 +1211,63 @@ async function verifyPrizePayout(size: number) {
   await workers().tick();
   assert.equal(broadcasts, 1);
 }
+
+void test('void settlement requires an audited match cancellation and clear disputes and results', async () => {
+  const f = await fixture();
+  const database = { db } as unknown as DatabaseService;
+  const check = (outcome: string | null = null) =>
+    settlementResult(database.db, f.match.id, 'cancelled', {
+      outcome,
+      revision: 2n,
+    });
+  await db
+    .update(s.matches)
+    .set({ state: 'cancelled', cancellationReason: 'Venue closed' })
+    .where(eq(s.matches.id, f.match.id));
+  assert.equal(await check(), null);
+  await db.insert(s.auditEvents).values({
+    actorId: f.owner.id,
+    actorKind: 'user',
+    resourceId: f.tournament.id,
+    resourceType: 'tournament',
+    action: 'operations.cancel',
+    requestId: randomUUID(),
+    reason: 'Venue closed',
+    after: { matchId: f.match.id, state: 'cancelled' },
+  });
+  assert.deepEqual(await check('yes'), { side: 'void', revision: 3n });
+  assert.deepEqual(await check('void'), { side: 'void', revision: 2n });
+  const [dispute] = await db
+    .insert(s.disputes)
+    .values({
+      matchId: f.match.id,
+      tournamentId: f.tournament.id,
+      raisedBy: f.owner.id,
+      reason: 'Review cancellation',
+      deadlineAt: future,
+    })
+    .returning();
+  assert.equal(await check(), null);
+  await db
+    .update(s.disputes)
+    .set({ state: 'resolved' })
+    .where(eq(s.disputes.id, dispute.id));
+  const [draft] = await db
+    .insert(s.resultRevisions)
+    .values({
+      matchId: f.match.id,
+      tournamentId: f.tournament.id,
+      ruleVersionId: f.rule.id,
+      revision: 1,
+      enteredBy: f.owner.id,
+      observationBasis: 'staff_observed',
+      reason: 'Pending result',
+    })
+    .returning();
+  assert.equal(await check(), null);
+  await db
+    .update(s.resultRevisions)
+    .set({ state: 'rejected' })
+    .where(eq(s.resultRevisions.id, draft.id));
+  assert.deepEqual(await check(), { side: 'void', revision: 3n });
+});

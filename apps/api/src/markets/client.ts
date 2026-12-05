@@ -378,53 +378,96 @@ export class MarketClient {
       lastValidBlockHeight: block.lastValidBlockHeight,
     };
   }
+  private feeReceipt(market: PublicKey, trader: PublicKey) {
+    return PublicKey.findProgramAddressSync(
+      [Buffer.from('fees'), market.toBuffer(), trader.toBuffer()],
+      this.program,
+    )[0];
+  }
   async claimTransaction(binding: MarketBinding, holder: PublicKey) {
     const live = await this.read(binding);
-    if (
-      !live ||
-      live.state.phase !== 'settled' ||
-      !['yes', 'no'].includes(live.state.outcome ?? '')
-    )
-      throw new TradeUnavailable('Winning claims open after settlement');
-    const side = live.state.outcome === 'yes' ? 0 : 1;
-    const mint = live.state.mints[side];
-    const position = ata(holder, mint);
-    const account = await this.rpc.getAccountInfo(position, {
-      minContextSlot: live.slot,
-    });
-    if (
-      !account ||
-      !account.owner.equals(TOKEN) ||
-      account.data.length !== 165 ||
-      !account.data.subarray(0, 32).equals(mint.toBuffer()) ||
-      !account.data.subarray(32, 64).equals(holder.toBuffer())
-    )
-      throw new TradeUnavailable('No winning tokens to claim in this wallet');
-    const amount = account.data.readBigUInt64LE(64);
+    if (!live || live.state.phase !== 'settled' || !live.state.outcome)
+      throw new TradeUnavailable('Claims open after settlement');
+    const { state, market, slot } = live;
+    const voided = state.outcome === 'void';
+    const sides = voided ? [0, 1] : [state.outcome === 'yes' ? 0 : 1];
+    const positions = sides.map((side) => ata(holder, state.mints[side]));
+    const receipt = this.feeReceipt(market, holder);
+    const accounts = await this.rpc.getMultipleAccountsInfo(
+      voided ? [...positions, receipt] : positions,
+      { minContextSlot: slot },
+    );
+    const cash = ata(holder, this.collateral);
+    const instructions: TransactionInstruction[] = [];
+    let amount = 0n;
+    for (const [i, side] of sides.entries()) {
+      const account = accounts[i];
+      if (!account) continue;
+      const mint = state.mints[side];
+      if (
+        !account.owner.equals(TOKEN) ||
+        account.data.length !== 165 ||
+        !account.data.subarray(0, 32).equals(mint.toBuffer()) ||
+        !account.data.subarray(32, 64).equals(holder.toBuffer())
+      )
+        throw new TradeUnavailable('Invalid outcome token account');
+      const tokens = account.data.readBigUInt64LE(64);
+      const value = voided ? tokens / 2n : tokens;
+      if (!value) continue;
+      amount += value;
+      const data = Buffer.alloc(10);
+      data[0] = 9;
+      data[1] = side;
+      data.writeBigUInt64LE(tokens, 2);
+      instructions.push(
+        new TransactionInstruction({
+          programId: this.program,
+          data,
+          keys: [
+            meta(market, true),
+            meta(holder, false, true),
+            meta(state.vault, true),
+            meta(cash, true),
+            meta(mint, true),
+            meta(positions[i], true),
+            meta(TOKEN),
+          ],
+        }),
+      );
+    }
+    const fees = voided ? accounts[sides.length] : null;
+    if (fees) {
+      if (!fees.owner.equals(this.program) || fees.data.length !== 8)
+        throw new TradeUnavailable('Invalid trading fee receipt');
+      const refund = fees.data.readBigUInt64LE();
+      if (refund) {
+        amount += refund;
+        instructions.push(
+          new TransactionInstruction({
+            programId: this.program,
+            data: Buffer.from([11]),
+            keys: [
+              meta(market, true),
+              meta(holder, false, true),
+              meta(state.vault, true),
+              meta(cash, true),
+              meta(receipt, true),
+              meta(TOKEN),
+            ],
+          }),
+        );
+      }
+    }
     if (!amount)
-      throw new TradeUnavailable('No winning tokens to claim in this wallet');
-    const data = Buffer.alloc(10);
-    data[0] = 9;
-    data[1] = side;
-    data.writeBigUInt64LE(amount, 2);
-    const block = await this.rpc.getLatestBlockhash({
-      minContextSlot: live.slot,
-    });
+      throw new TradeUnavailable(
+        voided
+          ? 'No refund available in this wallet'
+          : 'No winning tokens to claim in this wallet',
+      );
+    const block = await this.rpc.getLatestBlockhash({ minContextSlot: slot });
     const transaction = new Transaction({ feePayer: holder, ...block }).add(
       createAta(holder, holder, this.collateral),
-      new TransactionInstruction({
-        programId: this.program,
-        data,
-        keys: [
-          meta(live.market, true),
-          meta(holder, false, true),
-          meta(live.state.vault, true),
-          meta(ata(holder, this.collateral), true),
-          meta(mint, true),
-          meta(position, true),
-          meta(TOKEN),
-        ],
-      }),
+      ...instructions,
     );
     return {
       amount,
@@ -455,10 +498,7 @@ export class MarketClient {
     const price = quote(state.reserves, state.feeBps, order);
     if (buy ? price.tokens < limit : price.tokens > limit)
       throw new TradeUnavailable('Quote exceeds token limit');
-    const receipt = PublicKey.findProgramAddressSync(
-      [Buffer.from('fees'), market.toBuffer(), trader.toBuffer()],
-      this.program,
-    )[0];
+    const receipt = this.feeReceipt(market, trader);
     const data = Buffer.alloc(26);
     data[0] = buy ? 4 : 5;
     data[1] = order.side === 'yes' ? 0 : 1;
