@@ -1,6 +1,6 @@
 use crate::{
     accounts::{allocate, send, signer, token},
-    model::{add, portion, require, Result},
+    model::{add, require, Result},
 };
 use borsh::{BorshDeserialize, BorshSerialize};
 use pinocchio::{
@@ -138,7 +138,7 @@ pub fn pay(
     teams: [[u8; 16]; 5],
     wallets: [Pubkey; 5],
 ) -> ProgramResult {
-    let [reviewer, vault, first, second, third, fourth, fifth, token_program] = remaining else {
+    let [reviewer, vault, recipients @ .., token_program] = remaining else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
     let mut pool = Pool::load(program, account)?;
@@ -151,9 +151,20 @@ pub fn pay(
             && token_program.key() == &pinocchio_token::ID,
     )?;
     require(pool.pending == 0 && snapshot != [0; 16])?;
-    let recipients = [first, second, third, fourth, fifth];
+    let count = recipients.len();
+    require((1..=5).contains(&count))?;
+    // The unchanged five-slot wire format commits to exactly these recipients.
+    require(
+        teams[count..].iter().all(|id| *id == [0; 16])
+            && wallets[count..].iter().all(|id| *id == [0; 32]),
+    )?;
     let total = TokenAccount::from_account_info(vault)?.amount();
-    let mut payouts = pool.shares.map(|bps| portion(total, bps));
+    let weights = &pool.shares[..count];
+    let sum: u128 = weights.iter().map(|&weight| u128::from(weight)).sum();
+    let mut payouts = [0u64; 5];
+    for (rank, &weight) in weights.iter().enumerate().skip(1) {
+        payouts[rank] = (u128::from(total) * u128::from(weight) / sum) as u64;
+    }
     // Every base unit is paid. First place receives rounding dust.
     payouts[0] = total - payouts[1..].iter().sum::<u64>();
     let bump_bytes = [pool.bump];
@@ -164,7 +175,7 @@ pub fn pay(
         Seed::from(&bump_bytes),
     ];
     let signers = [Signer::from(&seeds)];
-    for (rank, destination) in recipients.into_iter().enumerate() {
+    for (rank, destination) in recipients.iter().enumerate() {
         require(
             teams[rank] != [0; 16]
                 && !teams[..rank].contains(&teams[rank])

@@ -22,19 +22,19 @@ type Tx = Parameters<Parameters<DatabaseService['db']['transaction']>[0]>[0];
 type Recipient = { position: number; team: string; wallet: string };
 type Ranking = { position: number; team: string; wallet: string | null };
 export function prizeRecipients(rows: Ranking[]): Recipient[] | string {
-  if (rows.length < 5) return 'Waiting for five ranked teams';
+  if (!rows.length) return 'Waiting for ranked teams';
   if (
-    rows.length !== 5 ||
+    rows.length > 5 ||
     rows.some(
       (r, i) =>
         r.position !== i + 1 && !(i > 0 && r.position === rows[i - 1].position),
     ) ||
-    new Set(rows.map((r) => r.team)).size !== 5
+    new Set(rows.map((r) => r.team)).size !== rows.length
   )
     return 'Resolve shared or incomplete top-five placements';
   const result: Recipient[] = [];
   for (const row of rows) {
-    if (!row.wallet) return 'Five ready team-owner wallets required';
+    if (!row.wallet) return 'Ready team-owner wallets required';
     try {
       if (!PublicKey.isOnCurve(row.wallet)) return 'Invalid team-owner wallet';
     } catch {
@@ -42,8 +42,8 @@ export function prizeRecipients(rows: Ranking[]): Recipient[] | string {
     }
     result.push({ ...row, wallet: row.wallet });
   }
-  if (new Set(result.map((r) => r.wallet)).size !== 5)
-    return 'Five distinct team-owner wallets required';
+  if (new Set(result.map((r) => r.wallet)).size !== rows.length)
+    return 'Distinct team-owner wallets required';
   return result;
 }
 
@@ -65,6 +65,9 @@ export function prizeTransaction(
   snapshot: string,
   ranked: Recipient[],
 ) {
+  if (!ranked.length || ranked.length > 5)
+    throw new RangeError('Expected one to five recipients');
+  const unused = 5 - ranked.length;
   const { creator, collateral } = chain;
   const owners = ranked.map((r) => new PublicKey(r.wallet));
   const uuid = (s: string) => Buffer.from(s.replaceAll('-', ''), 'hex');
@@ -84,7 +87,9 @@ export function prizeTransaction(
         Buffer.from([15]),
         uuid(snapshot),
         ...ranked.map((r) => uuid(r.team)),
+        Buffer.alloc(unused * 16),
         ...owners.map((o) => o.toBuffer()),
+        Buffer.alloc(unused * 32),
       ]),
     }),
   );
@@ -113,6 +118,15 @@ export async function prizeStandings(tx: Pick<Tx, 'execute'>, id: string) {
       and w.state='ready' and a.chain_namespace='solana' and a.chain_reference='devnet') as wallet
     from standing_rows r join entries e on e.id=r.entry_id and e.tournament_id=r.tournament_id join teams tm on tm.id=e.team_id
     where r.snapshot_id=${snapshot.id} and r.position<=5 order by r.position,tm.id for share of tm`);
+  if (rows.length > 0 && rows.length < 5) {
+    const {
+      rows: [field],
+    } = await tx.execute<{ total: number }>(
+      sql`select count(*)::int as total from entries where tournament_id=${id}`,
+    );
+    if (field.total !== rows.length)
+      return 'Waiting for complete final placements';
+  }
   const recipients = prizeRecipients(rows);
   return typeof recipients === 'string'
     ? recipients
@@ -250,7 +264,9 @@ export class PrizePaymentWorker {
         const amounts = prior.recipients.map((r) =>
           delta(ata(new PublicKey(r.wallet), chain.collateral)),
         );
-        const expected = state.shares.map((b) => (total * BigInt(b)) / 10000n);
+        const weights = state.shares.slice(0, amounts.length);
+        const denominator = BigInt(weights.reduce((a, b) => a + b, 0));
+        const expected = weights.map((b) => (total * BigInt(b)) / denominator);
         expected[0] = total - expected.slice(1).reduce((a, b) => a + b, 0n);
         if (amounts.some((v, i) => v !== expected[i]))
           throw new Error('Tournament prize balance mismatch');
@@ -272,6 +288,7 @@ export class PrizePaymentWorker {
           state.pending !== 0n ||
           prizeTieNeedsReview(standings.recipients, state.shares) ||
           standings.snapshot !== prior.snapshotId ||
+          standings.recipients.length !== prior.recipients?.length ||
           standings.recipients.some(
             (r, i) =>
               r.team !== prior.recipients?.[i]?.team ||

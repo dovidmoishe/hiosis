@@ -18,6 +18,12 @@ from lifecycle import Fixture, PROGRAM, TOKEN, SYSTEM, UNIT, SO
 
 class ClientParity(unittest.TestCase):
     def test_signed_standings_payout(self):
+        for size in range(1, 6):
+            with self.subTest(size=size):
+                self.check_standings_payout(size)
+        self.check_standings_payout(2, equal=True)
+
+    def check_standings_payout(self, size, equal=False):
         f = Fixture("test_yes")
         f.setUp()
         tournament = bytes([42]) * 16
@@ -27,17 +33,17 @@ class ClientParity(unittest.TestCase):
             return Pubkey.find_program_address([bytes(owner), bytes(TOKEN), bytes(f.currency)], associated)[0]
 
         vault = cash(pool)
-        total = 10002
+        total = 500 if equal else 10002
         f.vm.set_account(vault, f.vm.get_account(f.account(f.currency, pool, total)))
-        shares = [4000, 2500, 1750, 1000, 750]
+        shares = [2000]*5 if equal else [4000, 2500, 1750, 1000, 750]
         f.call(f.creator, bytes([13]) + tournament + pack("<5H", *shares) + bytes(f.reviewer.pubkey()),
                [f.currency, vault, SYSTEM], target=pool)
         from solders.keypair import Keypair
-        owners = [Keypair().pubkey() for _ in shares]
+        owners = [Keypair().pubkey() for _ in range(size)]
         api = SO.parents[4] / "apps/api"
         data = dict(mode="prize", program=str(PROGRAM), creator=str(f.creator.pubkey()), mint=str(f.currency),
                     fixture=str(UUID(int=22)), tournament=str(UUID(bytes=tournament)), wallets=list(map(str,owners)),
-                    reviewer=str(f.reviewer.pubkey()), teams=[str(UUID(int=i+1)) for i in range(5)],
+                    reviewer=str(f.reviewer.pubkey()), teams=[str(UUID(int=i+1)) for i in range(size)],
                     blockhash=str(f.vm.latest_blockhash()))
         result = json.loads(subprocess.check_output([api / "node_modules/.bin/tsx","test/market-svm-client.ts"],
                                                    cwd=api,input=json.dumps(data).encode()))
@@ -45,7 +51,7 @@ class ClientParity(unittest.TestCase):
         tx.sign([f.creator, f.reviewer], f.vm.latest_blockhash())
         res = f.vm.send_transaction(tx)
         self.assertNotIsInstance(res, FailedTransactionMetadata, str(res))
-        expected = [total * share // 10000 for share in shares]
+        expected = [total * weight // sum(shares[:size]) for weight in shares[:size]]
         expected[0] = total - sum(expected[1:])
         self.assertEqual(f.balance(vault), 0)
         self.assertEqual([f.balance(cash(owner)) for owner in owners], expected)

@@ -140,7 +140,7 @@ export function MarketSettings({ id }: { id: string }) {
           <h3>Tournament prize payout</h3>
           <p>
             {prize.status === "paid"
-              ? "Paid to the five team owners"
+              ? `Paid to ${prize.recipients?.length} team owner${prize.recipients?.length === 1 ? "" : "s"}`
               : (prize.reason ?? "Confirming payment")}
           </p>
           {prize.status === "paid" && (

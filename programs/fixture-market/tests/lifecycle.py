@@ -283,6 +283,11 @@ class Fixture(unittest.TestCase):
         pay(False, reviewer=False)
         pay(False, recipients=[*accounts[:-2], destinations[0], TOKEN])
         self.assertEqual(self.balance(vault), total)
+        # A shorter account list must not omit any signed, nonzero recipient.
+        pay(False, recipients=[*accounts[:-2], TOKEN])
+        # Conversely, a zero wallet in an active slot cannot get a payout.
+        pay(False, instruction=payout[:-32]+bytes(32))
+        self.assertEqual(self.balance(vault), total)
         pay(True)
         amounts = [total*w//10000 for w in weights]
         amounts[0] = total-sum(amounts[1:])

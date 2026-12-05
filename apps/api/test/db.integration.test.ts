@@ -949,7 +949,13 @@ void test('automatic opening follows the fixture clock and recovers the signed f
   assert.deepEqual(prepareCalls, [id, id]);
 });
 
-void test('standings payout waits for verified final ranks and recovers a finalized payment after restart', async () => {
+for (const size of [2, 5])
+  void test(`standings payout for ${size} teams waits for verified ranks and recovers after restart`, () =>
+    verifyPrizePayout(size));
+
+async function verifyPrizePayout(size: number) {
+  const expectedAmounts =
+    size === 2 ? ['6156', '3846'] : ['4002', '2500', '1750', '1000', '750'];
   const database = { db } as unknown as DatabaseService,
     f = await fixture(),
     tournament = f.tournament.id;
@@ -1021,36 +1027,50 @@ void test('standings payout waits for verified final ranks and recovers a finali
     .update(s.resultRevisions)
     .set({ verifiedAt: new Date(Date.now() - 3600000) })
     .where(eq(s.resultRevisions.id, result.id));
-  assert.match(hold(await eligibility()), /five ranked/);
+  assert.match(hold(await eligibility()), /ranked teams/);
   const owners: PublicKey[] = [];
-  for (let position = 1; position <= 5; position++) {
-    const [owner] = await db
-      .insert(s.users)
-      .values({ displayName: 'Captain ' + position })
-      .returning();
-    const [team] = await db
-      .insert(s.teams)
-      .values({
-        gameId: f.game.id,
-        ownerId: owner.id,
-        name: 'Rank ' + position,
-        normalisedName: 'rank ' + position,
-      })
-      .returning();
-    const [app] = await db
-      .insert(s.applications)
-      .values({ ...f.applicationValues, teamId: team.id })
-      .returning();
-    const [entry] = await db
-      .insert(s.entries)
-      .values({
-        tournamentId: tournament,
-        teamId: team.id,
-        gameId: f.game.id,
-        acceptedBy: f.owner.id,
-        applicationId: app.id,
-      })
-      .returning();
+  for (let position = 1; position <= size; position++) {
+    const [owner] =
+      position === 1
+        ? [f.owner]
+        : await db
+            .insert(s.users)
+            .values({ displayName: 'Captain ' + position })
+            .returning();
+    const [team] =
+      position === 1
+        ? [f.team]
+        : await db
+            .insert(s.teams)
+            .values({
+              gameId: f.game.id,
+              ownerId: owner.id,
+              name: 'Rank ' + position,
+              normalisedName: 'rank ' + position,
+            })
+            .returning();
+    const [app] =
+      position === 1
+        ? [f.application]
+        : await db
+            .insert(s.applications)
+            .values({ ...f.applicationValues, teamId: team.id })
+            .returning();
+    const [entry] =
+      position === 1
+        ? [f.entry]
+        : await db
+            .insert(s.entries)
+            .values({
+              tournamentId: tournament,
+              teamId: team.id,
+              gameId: f.game.id,
+              acceptedBy: f.owner.id,
+              applicationId: app.id,
+            })
+            .returning();
+    if (position === 2)
+      assert.match(hold(await eligibility()), /complete final placements/);
     await db.insert(s.standingRows).values({
       snapshotId: snapshot.id,
       tournamentId: tournament,
@@ -1061,7 +1081,7 @@ void test('standings payout waits for verified final ranks and recovers a finali
       progression: 'pending',
       tiebreakValues: {},
     });
-    if (position === 5)
+    if (position === size)
       assert.match(hold(await eligibility()), /wallets required/);
     const [wallet] = await db
       .insert(s.wallets)
@@ -1083,7 +1103,9 @@ void test('standings payout waits for verified final ranks and recovers a finali
   const rank = await eligibility();
   assert(typeof rank !== 'string');
   assert.match(
-    hold(prizeRecipients([...rank.recipients, { ...rank.recipients[4] }])),
+    hold(
+      prizeRecipients([...rank.recipients, { ...rank.recipients[size - 1] }]),
+    ),
     /placements/,
   );
   assert.match(
@@ -1092,7 +1114,7 @@ void test('standings payout waits for verified final ranks and recovers a finali
         rank.recipients.map((r) => ({ ...r, wallet: owners[0].toBase58() })),
       ),
     ),
-    /distinct/,
+    /distinct/i,
   );
   const tied = rank.recipients.map((r, i) => ({
     ...r,
@@ -1103,7 +1125,10 @@ void test('standings payout waits for verified final ranks and recovers a finali
     prizeTieNeedsReview(tied, [2000, 2000, 2000, 2000, 2000]),
     false,
   );
-  assert.equal(prizeTieNeedsReview(tied, [4000, 2500, 1750, 1000, 750]), true);
+  assert.equal(
+    prizeTieNeedsReview(tied, [4000, 2500, 1750, 1000, 750]),
+    size === 5,
+  );
   let paid = false,
     pending = true,
     broadcasts = 0;
@@ -1158,9 +1183,7 @@ void test('standings payout waits for verified final ranks and recovers a finali
         meta: {
           err: null,
           preTokenBalances: [token('10002', 0)],
-          postTokenBalances: ['0', '4002', '2500', '1750', '1000', '750'].map(
-            token,
-          ),
+          postTokenBalances: ['0', ...expectedAmounts].map(token),
         },
       }),
   });
@@ -1182,8 +1205,8 @@ void test('standings payout waits for verified final ranks and recovers a finali
   const receipt = await record();
   assert.equal(receipt.status, 'paid');
   assert.equal(receipt.snapshotId, snapshot.id);
-  assert.deepEqual(receipt.amounts, ['4002', '2500', '1750', '1000', '750']);
+  assert.deepEqual(receipt.amounts, expectedAmounts);
   assert.equal(receipt.wire, null);
   await workers().tick();
   assert.equal(broadcasts, 1);
-});
+}
