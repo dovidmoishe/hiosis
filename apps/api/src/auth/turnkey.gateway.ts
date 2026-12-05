@@ -24,6 +24,26 @@ export type ClientSignature = {
   signature: string;
 };
 
+export function createdOrganisation(activity: {
+  status: string;
+  result?: {
+    createSubOrganizationResultV8?: { subOrganizationId: string };
+    createSubOrganizationResultV9?: { subOrganizationId: string };
+  };
+}) {
+  const result =
+    activity.result?.createSubOrganizationResultV8 ??
+    activity.result?.createSubOrganizationResultV9;
+  if (
+    activity.status !== 'ACTIVITY_STATUS_COMPLETED' ||
+    !result?.subOrganizationId
+  )
+    throw new ServiceUnavailableException(
+      'Account creation is awaiting confirmation',
+    );
+  return { subOrganizationId: result.subOrganizationId };
+}
+
 @Injectable()
 export class TurnkeyGateway {
   readonly config = authConfig();
@@ -97,7 +117,7 @@ export class TurnkeyGateway {
     token: string,
     clientSignature: ClientSignature,
   ) {
-    return this.client().createSubOrganization({
+    const response = await this.client().createSubOrganization({
       subOrganizationName: name,
       rootQuorumThreshold: 1,
       rootUsers: [
@@ -117,6 +137,8 @@ export class TurnkeyGateway {
       verificationToken: token,
       clientSignature,
     });
+    // sdk-server 8.9.1 submits V8 but flattens the V9 result key.
+    return createdOrganisation(response.activity);
   }
   async login(
     organisationId: string,

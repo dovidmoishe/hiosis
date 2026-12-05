@@ -435,7 +435,7 @@ async function account(startIp?: string) {
     ...flow,
     ...(result.body as {
       token: string;
-      expiresAt: string;
+      expiresAt: string | null;
       userId: string;
       providerSession: string;
     }),
@@ -640,6 +640,39 @@ void test('session exchange proves key possession, consumes the nonce, and rejec
   );
 });
 
+void test('local player sign-in outlives provider access, requires fresh staff proof and remains revocable', async () => {
+  const previousMode = process.env.NODE_ENV;
+  const previousFlag = process.env.LOCAL_PERSISTENT_SIGN_IN;
+  try {
+    process.env.NODE_ENV = 'development';
+    process.env.LOCAL_PERSISTENT_SIGN_IN = '1';
+    const first = await account(randomUUID());
+    assert.equal(first.expiresAt, null);
+    const claims = provider.sessions.get(first.providerSession)!;
+    assert.ok(claims.expiresAt.getTime() <= Date.now() + 900_000);
+    claims.expiresAt = new Date(0);
+    const { session } = await auth.authenticate(first.token);
+    const actor = { userId: first.userId, sessionId: session.id, capabilities: new Set<string>() };
+    const access = app.get(AccessService);
+    await access.session(actor, false);
+    await assert.rejects(access.session(actor, true), /Verify your passkey/);
+    assert.equal((await auth.me(first.token)).session.expiresAt, null);
+    process.env.LOCAL_PERSISTENT_SIGN_IN = '0';
+    await assert.rejects(auth.authenticate(first.token), /expired or is invalid/);
+    process.env.LOCAL_PERSISTENT_SIGN_IN = '1';
+    process.env.NODE_ENV = 'production';
+    await assert.rejects(auth.authenticate(first.token), /expired or is invalid/);
+    process.env.NODE_ENV = 'development';
+    await auth.logout(first.token);
+    await assert.rejects(auth.authenticate(first.token), /expired or is invalid/);
+  } finally {
+    if (previousMode === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousMode;
+    if (previousFlag === undefined) delete process.env.LOCAL_PERSISTENT_SIGN_IN;
+    else process.env.LOCAL_PERSISTENT_SIGN_IN = previousFlag;
+  }
+});
+
 void test('expired, disabled and identity-revoked accounts cannot use protected endpoints', async () => {
   const first = await account();
   await database.db
@@ -760,7 +793,10 @@ void test(
 );
 
 // Staff tests use real WebAuthn signatures and the same HTTP/session/database path.
-async function staffAccount(capabilities = ['admin:access']) {
+async function staffAccount(
+  capabilities = ['admin:access'],
+  coseEncoded = false,
+) {
   // Distinct simulated clients keep unrelated staff scenarios out of the shared
   // signup-IP quota; production limits and the dedicated quota test stay intact.
   const member = await account(randomUUID());
@@ -770,11 +806,16 @@ async function staffAccount(capabilities = ['admin:access']) {
     .where(eq(schema.authIdentities.userId, member.userId));
   const key = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const jwk = key.publicKey.export({ format: 'jwk' });
-  const publicKey = Buffer.concat([
-    Buffer.from([4]),
-    Buffer.from(jwk.x!, 'base64url'),
-    Buffer.from(jwk.y!, 'base64url'),
-  ]).toString('hex');
+  const x = Buffer.from(jwk.x!, 'base64url'),
+    y = Buffer.from(jwk.y!, 'base64url');
+  const publicKey = coseEncoded
+    ? Buffer.concat([
+        Buffer.from('a5010203262001215820', 'hex'),
+        x,
+        Buffer.from('225820', 'hex'),
+        y,
+      ]).toString('base64url')
+    : Buffer.concat([Buffer.from([4]), x, y]).toString('hex');
   const credentialId = Buffer.from(randomUUID()).toString('base64url');
   provider.authenticators.set(identity.turnkeyUserId, [
     {
@@ -992,7 +1033,7 @@ void test('wrong origin, missing user verification and wrong signatures fail clo
 });
 
 void test('staff proof is bound to one session and prevents challenge substitution and counter rollback', async () => {
-  const staff = await staffAccount();
+  const staff = await staffAccount(['admin:access'], true);
   const other = await staffAccount();
   const challenge = await staff.options();
   await other

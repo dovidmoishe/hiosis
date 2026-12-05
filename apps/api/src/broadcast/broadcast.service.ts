@@ -1,3 +1,4 @@
+import { sessionIsCurrent } from '../auth/session-lifetime';
 import { publicEventVisible } from '../public/visibility';
 import { TrackSource } from 'livekit-server-sdk';
 import {
@@ -420,7 +421,7 @@ export class BroadcastService {
     const sessionId = issued?.after?.authSessionId;
     if (typeof sessionId !== 'string') return false;
     const authorized = await tx.execute(
-      sql`select 1 from auth_sessions a join users u on u.id=a.user_id join auth_identities i on i.id=a.identity_id join matches m on m.id=${session.matchId} join tournaments t on t.id=m.tournament_id join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id where a.id=${sessionId} and a.user_id=${session.broadcasterId} and a.revoked_at is null and a.expires_at>clock_timestamp() and a.staff_verified_until>clock_timestamp() and u.disabled_at is null and u.anonymised_at is null and i.revoked_at is null and g.published_at is not null and g.archived_at is null and m.state<>'cancelled' and t.state not in ('cancelled','archived') and (t.organisation_id is null or o.approved_at is not null and o.suspended_at is null and exists(select 1 from organisation_games og where og.organisation_id=o.id and og.game_id=t.game_id and og.revoked_at is null)) and exists(select 1 from match_staff ms where ms.match_id=m.id and ms.user_id=a.user_id and ms.capability='broadcast' and ms.revoked_at is null)`,
+      sql`select 1 from auth_sessions a join users u on u.id=a.user_id join auth_identities i on i.id=a.identity_id join matches m on m.id=${session.matchId} join tournaments t on t.id=m.tournament_id join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id where a.id=${sessionId} and a.user_id=${session.broadcasterId} and a.revoked_at is null and ${sessionIsCurrent(sql`a.expires_at`)} and a.staff_verified_until>clock_timestamp() and u.disabled_at is null and u.anonymised_at is null and i.revoked_at is null and g.published_at is not null and g.archived_at is null and m.state<>'cancelled' and t.state not in ('cancelled','archived') and (t.organisation_id is null or o.approved_at is not null and o.suspended_at is null and exists(select 1 from organisation_games og where og.organisation_id=o.id and og.game_id=t.game_id and og.revoked_at is null)) and exists(select 1 from match_staff ms where ms.match_id=m.id and ms.user_id=a.user_id and ms.capability='broadcast' and ms.revoked_at is null)`,
     );
     return authorized.rows.length > 0;
   }

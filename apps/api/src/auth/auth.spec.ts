@@ -1,9 +1,27 @@
 import { generateKeyPairSync, ECDH } from 'node:crypto';
 import { Turnkey } from '@turnkey/sdk-server';
 import { authConfig } from './auth.config';
-import { SOLANA_ACCOUNT, TurnkeyGateway } from './turnkey.gateway';
+import {
+  createdOrganisation,
+  SOLANA_ACCOUNT,
+  TurnkeyGateway,
+} from './turnkey.gateway';
 
 describe('headless authentication configuration and vendor contracts', () => {
+  it('reads the completed signup activity even when the SDK omits the flattened organisation ID', () => {
+    const result = {
+      createSubOrganizationResultV8: { subOrganizationId: 'test-org' },
+    };
+    expect(
+      createdOrganisation({ status: 'ACTIVITY_STATUS_COMPLETED', result }),
+    ).toEqual({ subOrganizationId: 'test-org' });
+    expect(() =>
+      createdOrganisation({ status: 'ACTIVITY_STATUS_PENDING', result }),
+    ).toThrow();
+    expect(() =>
+      createdOrganisation({ status: 'ACTIVITY_STATUS_COMPLETED', result: {} }),
+    ).toThrow();
+  });
   it('keeps unconfigured auth unavailable and rejects partial/malformed credentials', () => {
     expect(authConfig({}).enabled).toBe(false);
     expect(authConfig({}).network).toBe('devnet');

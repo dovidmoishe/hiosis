@@ -3,9 +3,9 @@
 export type AuthConfig = { enabled: boolean; rpId: string; sessionSeconds: number; network: string };
 export type Account = {
   user: { id: string; displayName: string; email: string; emailVerified: boolean; profileComplete: boolean };
-  session: { expiresAt: string; publicKey: string };
+  session: { expiresAt: string | null; publicKey: string };
   identity: { organisationId: string; userId: string };
-  wallet: { state: string; error: string | null; accounts: { address: string; network: string }[] };
+  wallet: { state: string; error: string | null; accounts: { id: string; address: string; network: string }[] };
   passkeys: { id: string; name: string }[];
   network: string;
 };
@@ -49,12 +49,12 @@ export async function completeEmail(challengeId: string, bundle: string, code: s
   if (pending) { const result=await authRequest<{reviewRequired?:boolean;recoveryRequestId?:string}>('otp/finish', pending); if(!result.reviewRequired)completions.delete(challengeId); return result; }
   const { client, publicKey } = await keyClient();
   const { encryptOtpCodeToBundle } = await import('@turnkey/crypto');
-  const { getClientSignatureMessageForLogin, getClientSignatureMessageForSignup } = await import('@turnkey/core');
+  const { getClientSignatureMessageForLogin, getClientSignatureMessageForSignup, SignatureFormat } = await import('@turnkey/core');
   const encryptedOtpBundle = await encryptOtpCodeToBundle(code, bundle, publicKey);
   const verified = await authRequest<{ verificationToken: string; rootUser: { userEmail: string } }>('otp/verify', { challengeId, encryptedOtpBundle });
   const login = getClientSignatureMessageForLogin({ verificationToken: verified.verificationToken, sessionPublicKey: publicKey });
   const signup = getClientSignatureMessageForSignup({ verificationToken: verified.verificationToken, email: verified.rootUser.userEmail, apiKeys: [], authenticators: [], oauthProviders: [] });
-  const signed = async (message: string) => ({ publicKey, scheme: 'CLIENT_SIGNATURE_SCHEME_API_P256', message, signature: await client.sign(message) });
+  const signed = async (message: string) => ({ publicKey, scheme: 'CLIENT_SIGNATURE_SCHEME_API_P256', message, signature: await client.sign(message, SignatureFormat.Raw) });
   const completion = { challengeId, verificationToken: verified.verificationToken, loginSignature: await signed(login.message), signupSignature: await signed(signup.message) };
   completions.clear(); completions.set(challengeId, completion);
   const result=await authRequest<{reviewRequired?:boolean;recoveryRequestId?:string}>('otp/finish', completion);
@@ -78,8 +78,15 @@ export async function loginPasskey(config: AuthConfig) {
 export async function addPasskey(account: Account, rpId: string) {
   const { sdk, client, publicKey } = await keyClient(account.identity.organisationId);
   if (publicKey !== account.session.publicKey) throw new AuthError('This browser session has changed. Sign out and sign in again to add a passkey.');
+  if (!window.isSecureContext || !window.PublicKeyCredential) throw new AuthError('Open the dashboard in a browser that supports passkeys on this address.');
   const passkey = await sdk.passkeyClient({ rpId, userVerification: 'required' }).createUserPasskey({ publicKey: { rp: { id: rpId, name: 'Hiosis' }, user: { name: account.user.email, displayName: account.user.displayName }, authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' } } });
-  await client.createAuthenticators({ organizationId: account.identity.organisationId, userId: account.identity.userId, authenticators: [{ authenticatorName: 'Hiosis passkey', ...passkey }] });
+  try {
+    const { activity } = await client.createAuthenticators({ organizationId: account.identity.organisationId, userId: account.identity.userId, authenticators: [{ authenticatorName: 'Hiosis passkey', challenge: passkey.encodedChallenge, attestation: passkey.attestation }] });
+    if (activity.status !== 'ACTIVITY_STATUS_COMPLETED') throw new AuthError('Turnkey has not confirmed this passkey. Refresh the dashboard to check its status.');
+  } catch (error) {
+    if (error instanceof AuthError) throw error;
+    throw new AuthError('The browser created the passkey, but Turnkey registration could not be confirmed. Refresh the dashboard to check your passkeys.');
+  }
 }
 
 export async function logout(all = false) {

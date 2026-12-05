@@ -365,8 +365,8 @@ export class ReviewsService {
       staff || auditor
         ? new Date(
             Math.min(
-              +session.expiresAt,
-              +(session.staffVerifiedUntil ?? session.expiresAt),
+              session.expiresAt?.getTime() ?? Infinity,
+              session.staffVerifiedUntil?.getTime() ?? 0,
             ),
           )
         : session.expiresAt;

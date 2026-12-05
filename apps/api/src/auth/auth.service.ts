@@ -1,9 +1,11 @@
+import { persistentLocalSignIn, sessionIsCurrent } from './session-lifetime';
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpException,
   Injectable,
+  Logger,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -256,6 +258,7 @@ export class AuthService {
               challenge.publicKey,
               loginSignature.message,
               loginSignature.signature,
+              loginSignature.signature.length === 128 ? 'ieee-p1363' : 'der',
             )
           )
             throw rejected();
@@ -498,7 +501,33 @@ export class AuthService {
               .update(authProvisioning)
               .set({ organisationId })
               .where(eq(authProvisioning.contactHash, contactHash));
-          } catch {
+          } catch (error) {
+            const code =
+              error instanceof Error &&
+              error.name === 'TurnkeyRequestError' &&
+              'code' in error &&
+              typeof error.code === 'number'
+                ? error.code
+                : undefined;
+            Logger.warn(
+              `Account provisioning failed (provider code ${code ?? 'unknown'})`,
+              'Auth',
+            );
+            // A provider validation rejection precedes creation. Preserve the
+            // reservation on ambiguous transport, activity or database failures.
+            if (code === 3) {
+              await this.database.db
+                .delete(authProvisioning)
+                .where(
+                  and(
+                    eq(authProvisioning.contactHash, contactHash),
+                    isNull(authProvisioning.organisationId),
+                  ),
+                );
+              throw new BadRequestException(
+                'Account setup was declined. Refresh the page and request a new code.',
+              );
+            }
             throw new ServiceUnavailableException(
               'Account provisioning is awaiting confirmation. Try again later or contact support.',
             );
@@ -572,7 +601,12 @@ export class AuthService {
     });
   }
 
-  private validProof(publicKey: string, message: string, signature: string) {
+  private validProof(
+    publicKey: string,
+    message: string,
+    signature: string,
+    dsaEncoding: 'der' | 'ieee-p1363' = 'der',
+  ) {
     try {
       const point = ECDH.convertKey(
         Buffer.from(publicKey, 'hex'),
@@ -595,7 +629,7 @@ export class AuthService {
       return verify(
         'sha256',
         Buffer.from(message),
-        key,
+        { key, dsaEncoding },
         Buffer.from(signature, 'hex'),
       );
     } catch {
@@ -643,7 +677,7 @@ export class AuthService {
         publicKey: claims.publicKey,
         tokenHash: hash(token),
         providerSessionHash: hash(providerToken),
-        expiresAt: claims.expiresAt,
+        expiresAt: persistentLocalSignIn() ? null : claims.expiresAt,
       })
       .onConflictDoNothing({ target: authSessions.providerSessionHash })
       .returning();
@@ -656,7 +690,7 @@ export class AuthService {
     );
     return {
       token,
-      expiresAt: claims.expiresAt.toISOString(),
+      expiresAt: created.expiresAt?.toISOString() ?? null,
       userId: user.id,
     };
   }
@@ -672,7 +706,7 @@ export class AuthService {
         and(
           eq(authSessions.tokenHash, hash(token)),
           isNull(authSessions.revokedAt),
-          gt(authSessions.expiresAt, new Date()),
+          sessionIsCurrent(authSessions.expiresAt),
           isNull(authIdentities.revokedAt),
           isNull(users.disabledAt),
           isNull(users.anonymisedAt),
@@ -696,6 +730,7 @@ export class AuthService {
     const accounts = wallet
       ? await this.database.db
           .select({
+            id: walletAccounts.id,
             address: walletAccounts.address,
             network: walletAccounts.chainReference,
           })
@@ -720,7 +755,7 @@ export class AuthService {
         profileComplete: Boolean(user.profileCompletedAt),
       },
       session: {
-        expiresAt: session.expiresAt.toISOString(),
+        expiresAt: session.expiresAt?.toISOString() ?? null,
         publicKey: session.publicKey,
       },
       identity: {

@@ -42,7 +42,7 @@ export type Check = {
   source: string;
 };
 export type Readiness = {
-  sessionExpiresAt?: string;
+  sessionExpiresAt?: string | null;
   allowed: boolean;
   evaluationId?: string | null;
   evaluation: {

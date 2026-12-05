@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { apiBase } from '@/lib/environment.mjs';
 
 const COOKIE = 'immortalz_session';
+const cookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/' } as const;
+const rememberedCookieSeconds = 365 * 24 * 60 * 60;
 const reads = new Set(['config', 'me']);
 const writes = new Set(['otp/start', 'otp/verify', 'otp/finish', 'challenge', 'session', 'passkey/resolve', 'profile', 'wallet/refresh', 'logout', 'logout-all']);
 const privatePaths = new Set(['me', 'profile', 'wallet/refresh', 'logout', 'logout-all']);
@@ -48,7 +50,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     );
     if (upstream.ok && !data.reviewRequired && (path === 'otp/finish' || path === 'session')) {
       if (typeof data.token !== 'string' || !/^[\w-]{43}$/.test(data.token)) return responseError('Unable to establish a session', 502);
-      response.cookies.set(COOKIE, data.token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', expires: new Date(data.expiresAt) });
+      response.cookies.set(COOKIE, data.token, { ...cookieOptions, ...(data.expiresAt === null ? { maxAge: rememberedCookieSeconds } : { expires: new Date(data.expiresAt) }) });
+    } else if (upstream.ok && path === 'me' && session && data.session?.expiresAt === null) {
+      response.cookies.set(COOKIE, session, { ...cookieOptions, maxAge: rememberedCookieSeconds });
     }
     if (path === 'logout' || path === 'logout-all' || (upstream.status === 401 && privatePaths.has(path))) response.cookies.set(COOKIE, '', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/', maxAge: 0 });
     return response;
