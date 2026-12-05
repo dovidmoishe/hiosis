@@ -33,7 +33,8 @@ export async function rehearseTicket(context, url, teams) {
     let tx,
       unsigned,
       confirmed = true,
-      settled = false;
+      settled = false,
+      cancelled = false;
     let browserKey,
       signed,
       signature,
@@ -43,11 +44,12 @@ export async function rehearseTicket(context, url, teams) {
         json: {
           teams,
           lineups: [[{ name: "Pilot", wallet: wallet.address }], null],
-          acceptingTrades: true,
+          acceptingTrades: !settled && !cancelled,
+          matchState: cancelled ? "cancelled" : "scheduled",
           state: {
-            phase: settled ? "settled" : "open",
+            phase: settled ? "settled" : cancelled ? "proposed" : "open",
             distributed: settled,
-            outcome: settled ? "yes" : null,
+            outcome: cancelled ? "void" : settled ? "yes" : null,
             cutoff: String(Math.floor(Date.now() / 1000) + 900),
             volume: "50000000",
             reserves: ["100000000", "100000000"],
@@ -84,7 +86,7 @@ export async function rehearseTicket(context, url, teams) {
         .toString("base64");
       return r.fulfill({
         json: {
-          amount: "9975124",
+          amount: cancelled ? "964545" : "9975124",
           transaction: unsigned,
           lastValidBlockHeight: 1000,
         },
@@ -239,6 +241,19 @@ export async function rehearseTicket(context, url, teams) {
       .click();
     await ticket.getByText("Claim confirmed.", { exact: true }).waitFor();
     assert.equal(broadcasts, 4);
+    cancelled = true;
+    settled = false;
+    await page.reload();
+    await ticket.getByText("Match cancelled. Refunds open after settlement review.").waitFor();
+    assert.equal(await ticket.getByRole("button", { name: "Claim refund" }).count(), 0);
+    settled = true;
+    await page.reload();
+    await ticket.getByRole("button", { name: "Claim refund" }).click();
+    assert.equal(await ticket.getByRole("button", { name: "Claim team share" }).count(), 0);
+    await ticket.getByText("You receive 0.964545 Test USDC.").waitFor();
+    await ticket.getByRole("button", { name: "Confirm claim with Turnkey" }).click();
+    await ticket.getByText("Claim confirmed.", { exact: true }).waitFor();
+    assert.equal(broadcasts, 5);
   } catch (error) {
     console.error(
       (await page.locator(".fixture-market").allTextContents()).join(" "),

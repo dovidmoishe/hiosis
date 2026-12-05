@@ -10,6 +10,7 @@ type Market = {
   opening?: { opensAt: string; message: string } | null;
   scheduleReview?: boolean;
   acceptingTrades: boolean;
+  matchState?: string;
   lineups?: ({ name: string }[] | null)[];
   state: null | {
     phase: string;
@@ -170,9 +171,9 @@ export function FixtureMarket({
     market.acceptingTrades &&
     state.phase === "open" &&
     Number(state.cutoff) * 1000 > now;
-  const claimable =
-    state?.phase === "settled" &&
-    (state.outcome === "yes" || state.outcome === "no");
+  const claimable = state?.phase === "settled" && !!state.outcome;
+  const voided = claimable && state.outcome === "void";
+  const cancellationPending = market?.matchState === "cancelled" && !claimable;
   function reset() {
     setReview(null);
     setMessage("");
@@ -299,7 +300,7 @@ export function FixtureMarket({
       </div>
       {market?.opening && <p role="status">{market.opening.message}{market.opening.message === "Scheduled to open" && <> · <time dateTime={market.opening.opensAt}>{new Date(market.opening.opensAt).toLocaleString()}</time></>}</p>}
       {market?.scheduleReview && state && <p role="status">Fixture rescheduled. Market cutoff under review · {new Date(Number(state.cutoff) * 1000).toLocaleString()}</p>}
-      {market?.lineups?.some(Boolean) && (
+      {!voided && !cancellationPending && market?.lineups?.some(Boolean) && (
         <details>
           <summary>Team fee split</summary>
           <p>
@@ -329,7 +330,7 @@ export function FixtureMarket({
           </p>
           <fieldset disabled={busy || !!pending} className="market-fields">
             <legend className="sr-only">Trade outcome tokens</legend>
-            {!claimable && (
+            {!claimable && !cancellationPending && (
               <div className="market-options">
                 {[0, 1].map((i) => (
                   <button
@@ -420,14 +421,9 @@ export function FixtureMarket({
             ) : claimable ? (
               <>
                 <p>
-                  {
-                    slots.find(
-                      (s) =>
-                        s.teamId ===
-                        market?.teams[state.outcome === "yes" ? 0 : 1],
-                    )?.name
-                  }{" "}
-                  won.
+                  {voided
+                    ? "Match cancelled. Each YES or NO token redeems for 0.5 Test USDC. You can also reclaim your trading fees."
+                    : `${slots.find((s) => s.teamId === market?.teams[state.outcome === "yes" ? 0 : 1])?.name ?? (state.outcome === "yes" ? "YES" : "NO")} won.`}
                 </p>
                 {review?.claimAmount && (
                   <p>You receive {format(review.claimAmount)} Test USDC.</p>
@@ -442,9 +438,12 @@ export function FixtureMarket({
                     ? "Processing…"
                     : review?.claimAmount && !review.teamShare
                       ? "Confirm claim with Turnkey"
-                      : "Claim"}
+                      : voided
+                        ? "Claim refund"
+                        : "Claim"}
                 </button>
-                {state.distributed &&
+                {!voided &&
+                  state.distributed &&
                   market?.lineups?.[state.outcome === "yes" ? 0 : 1]
                     ?.length && (
                     <button
@@ -459,6 +458,8 @@ export function FixtureMarket({
                     </button>
                   )}
               </>
+            ) : cancellationPending ? (
+              <p>Match cancelled. Refunds open after settlement review.</p>
             ) : (
               <p>
                 Trading{" "}

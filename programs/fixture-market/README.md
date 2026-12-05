@@ -106,6 +106,9 @@ Run the compiled API's `market:settle` command in a separate worker process with
 
 After trading ends the worker closes the market. A completed match with one verified winner becomes eligible after its appeal period, once open tournament disputes and pending corrections are cleared. The worker proposes the verified revision, checks it again before the reviewer finalizes it after the on-chain challenge period, and distributes the vault proceeds. On a decisive settlement, a holder can select **Claim**, review the Test USDC amount and confirm with Turnkey. The transaction burns winning tokens from the connected wallet's associated token account. A later transfer of winning tokens can create another claim.
 
+For a cancelled match the worker checks the organiser's recorded cancellation, the absence of open tournament disputes and the absence of draft, submitted or verified match results. The reviewer rechecks these conditions after the on-chain challenge period. Void distribution releases one pending fixture and contributes zero to the tournament pool. **Claim refund** redeems both wallet positions at 0.5 Test USDC per token and returns the original payer's outstanding trading fees in the same transaction. Each side rounds down independently to a whole base unit. Wallets can claim fees after transferring their tokens, and recipients of transferred tokens can redeem their positions.
+
+
 ## Equal team fees
 
 For a newly prepared fixture, the local Devnet worker freezes both teams' published match lineups before trading. Each player needs a ready embedded Devnet wallet. The match page shows the players and their equal fractions under **Team fee split**. The snapshot uses match lineup players, including a substitute if selected in that lineup. An unused substitute receives no share. Later roster, wallet or membership changes do not modify the frozen list. Existing funded fixtures retain their original payout destinations.
