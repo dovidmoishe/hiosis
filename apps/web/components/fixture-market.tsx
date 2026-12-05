@@ -139,7 +139,9 @@ export function FixtureMarket({
           );
           setPending(null);
           setRefresh((n) => n + 1);
-          sessionStorage.removeItem(storage);
+          // A refresh can recheck the confirmed claim and restore its receipt.
+          if (!(status === "confirmed" && pending?.claim))
+            sessionStorage.removeItem(storage);
           return;
         }
       } catch {

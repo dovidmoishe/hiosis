@@ -253,6 +253,12 @@ export async function rehearseTicket(context, url, teams) {
     await ticket.getByText("You receive 0.964545 Test USDC.").waitFor();
     await ticket.getByRole("button", { name: "Confirm claim with Turnkey" }).click();
     await ticket.getByText("Claim confirmed.", { exact: true }).waitFor();
+    const receipt = ticket.getByRole("link", { name: "View transaction" });
+    const confirmedReceipt = await receipt.getAttribute("href");
+    await page.reload();
+    await ticket.getByText("Claim confirmed.", { exact: true }).waitFor();
+    assert.equal(await receipt.getAttribute("href"), confirmedReceipt);
+    assert.ok(confirmedReceipt.includes(signature));
     assert.equal(broadcasts, 5);
   } catch (error) {
     console.error(
