@@ -199,7 +199,7 @@ export const authSessions = pgTable(
     providerSessionHash: text('provider_session_hash').notNull().unique(),
     publicKey: text('public_key').notNull(),
     staffVerifiedUntil: at('staff_verified_until'),
-    expiresAt: at('expires_at').notNull(),
+    expiresAt: at('expires_at'),
     revokedAt: at('revoked_at'),
     createdAt: created(),
   },
@@ -2142,5 +2142,98 @@ export const teamNameClaims = pgTable(
       columns: [t.teamId, t.gameId],
       foreignColumns: [teams.id, teams.gameId],
     }),
+  ],
+);
+
+// Immutable fixture payout selections, authorised by the participating team owner.
+export const fixturePayoutWallets = pgTable('fixture_payout_wallets', {
+  participantId: uuid('participant_id')
+    .primaryKey()
+    .references(() => matchParticipants.id),
+  walletAccountId: uuid('wallet_account_id')
+    .notNull()
+    .references(() => walletAccounts.id),
+  selectedBy: uuid('selected_by')
+    .notNull()
+    .references(() => users.id),
+  createdAt: created(),
+});
+
+// The array order is part of the on-chain payout commitment.
+export const fixtureLineupPayouts = pgTable('fixture_lineup_payouts', {
+  participantId: uuid('participant_id')
+    .primaryKey()
+    .references(() => matchParticipants.id),
+  authority: text('authority').notNull().unique(),
+  members: jsonb('members')
+    .$type<{ wallet: string; name: string }[]>()
+    .notNull(),
+  createdAt: created(),
+});
+
+export const marketAutomation = pgTable(
+  'market_automation',
+  {
+    tournamentId: uuid('tournament_id')
+      .primaryKey()
+      .references(() => tournaments.id),
+    enabled: boolean('enabled').notNull(),
+    leadHours: integer('lead_hours').notNull(),
+    seed: integer('seed').notNull(),
+    budget: integer('budget').notNull(),
+    fundingIssue: text('funding_issue'),
+  },
+  (t) => [
+    check(
+      'market_automation_terms',
+      sql`${t.leadHours} in (48,72) and ${t.seed}>0 and ${t.budget}>=${t.seed}`,
+    ),
+  ],
+);
+
+// Signed, public transaction bytes are saved before broadcast. Pending and
+// funded rows both count against the lifetime tournament budget (whole Test USDC).
+export const fixtureFunding = pgTable(
+  'fixture_funding',
+  {
+    matchId: uuid('match_id')
+      .primaryKey()
+      .references(() => matches.id),
+    tournamentId: uuid('tournament_id')
+      .notNull()
+      .references(() => marketAutomation.tournamentId),
+    seed: integer('seed').notNull(),
+    cutoff: bigint('cutoff_seconds', { mode: 'number' }).notNull(),
+    transaction: text('signed_transaction'),
+    lastHeight: integer('last_height').notNull(),
+  },
+  (t) => [index('fixture_funding_budget_idx').on(t.tournamentId)],
+);
+
+// The signed payment is committed before broadcast so a restarted worker can
+// reconcile its exact signature, including after an ambiguous RPC response.
+export const tournamentPrizePayments = pgTable(
+  'tournament_prize_payments',
+  {
+    tournamentId: uuid('tournament_id')
+      .primaryKey()
+      .references(() => tournaments.id),
+    status: text('status').notNull(),
+    snapshotId: uuid('snapshot_id').references(() => standingSnapshots.id),
+    recipients:
+      jsonb('recipients').$type<
+        { position: number; team: string; wallet: string }[]
+      >(),
+    signature: text('signature'),
+    wire: text('wire'),
+    lastHeight: integer('last_height'),
+    amounts: jsonb('amounts').$type<string[]>(),
+    reason: text('reason'),
+  },
+  (t) => [
+    check(
+      'prize_payment_status_ck',
+      sql`${t.status} in ('waiting','signed','paid','review')`,
+    ),
   ],
 );
