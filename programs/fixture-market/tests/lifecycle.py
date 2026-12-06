@@ -165,6 +165,33 @@ class Fixture(unittest.TestCase):
         self.call(self.trader, bytes([12]), [self.receipt])
         self.assertIsNone(self.vm.get_account(self.receipt))
 
+    def test_opposing_traders_settle_one_fixture(self):
+        other = Keypair()
+        self.vm.airdrop(other.pubkey(), 10**9)
+        other_cash = self.account(self.currency, other.pubkey(), 1000 * UNIT)
+        other_no = self.account(self.mints[1], other.pubkey(), 0)
+        other_fees = self.pda(b"fees", bytes(self.market), bytes(other.pubkey()))
+        self.trade(0, True, 10 * UNIT, 1)
+        self.call(other, pack("<BBQQq", 4, 1, 10 * UNIT, 1, self.cutoff),
+                  [self.vault, other_cash, self.mints[1], other_no, other_fees, SYSTEM, TOKEN])
+        self.assertEqual(self.balance(self.cash), 989_900_000)
+        self.assertEqual(self.balance(other_cash), 989_900_000)
+        yes, no = self.balance(self.positions[0]), self.balance(other_no)
+        self.assertGreater(yes, 0)
+        self.assertGreater(no, 0)
+        self.settle(1)
+        self.call(self.creator, bytes([10]), [self.vault, self.platform, self.team_cash[1], TOKEN])
+        self.assertEqual(self.balance(self.team_cash[1]), 100_000)
+        self.call(self.trader, pack("<BBQ", 9, 0, yes),
+                  [self.vault, self.cash, self.mints[0], self.positions[0], TOKEN])
+        claim = [self.vault, other_cash, self.mints[1], other_no, TOKEN]
+        self.call(other, pack("<BBQ", 9, 1, no), claim)
+        self.call(other, pack("<BBQ", 9, 1, no), claim, success=False)
+        self.assertEqual(self.balance(self.cash), 989_900_000)
+        self.assertEqual(self.balance(other_cash), 989_900_000 + no)
+        self.assertEqual(self.balance(other_no), 0)
+        self.assertEqual(self.balance(self.vault), 0)
+
     def test_expired_quote_and_early_close(self):
         accounts = [self.vault, self.cash, self.mints[0], self.positions[0],
                     self.receipt, SYSTEM, TOKEN]
