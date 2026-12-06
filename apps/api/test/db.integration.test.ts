@@ -631,6 +631,10 @@ void test('fixture payout bindings require a published draw, team owner and veri
     .returning();
   const select = (user: string, accountId = account.id) =>
     service.selectWallet(f.match.id, f.team.id, accountId, user);
+  await assert.rejects(
+    service.position(f.match.id, f.verifier.id, account.id),
+    /Ready Devnet wallet required/,
+  );
   await assert.rejects(select(f.owner.id), /participant not found/);
   await db
     .update(s.games)

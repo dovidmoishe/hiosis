@@ -1,6 +1,7 @@
 import { lineupCommitment } from './lineup';
 import {
   Connection,
+  type AccountInfo,
   PublicKey,
   SystemProgram,
   Transaction,
@@ -249,6 +250,22 @@ export type MarketBinding = {
 };
 export class TradeUnavailable extends Error {}
 
+function tokenAmount(
+  account: AccountInfo<Buffer>,
+  mint: PublicKey,
+  holder: PublicKey,
+) {
+  const data = account.data;
+  if (
+    !account.owner.equals(TOKEN) ||
+    data.length !== 165 ||
+    !data.subarray(0, 32).equals(mint.toBuffer()) ||
+    !data.subarray(32, 64).equals(holder.toBuffer())
+  )
+    throw new TradeUnavailable('Invalid token account');
+  return data.readBigUInt64LE(64);
+}
+
 export class MarketClient {
   constructor(
     readonly rpc: Connection,
@@ -309,6 +326,17 @@ export class MarketClient {
     )
       throw new Error('Fixture binding mismatch');
     return { market, pool, state, prizes, slot: context.slot };
+  }
+  async position(outcomes: PublicKey[], slot: number, holder: PublicKey) {
+    const mints = [this.collateral, ...outcomes];
+    const accounts = await this.rpc.getMultipleAccountsInfo(
+      mints.map((mint) => ata(holder, mint)),
+      { minContextSlot: slot },
+    );
+    const [cash, yes, no] = accounts.map((account, index) =>
+      account ? tokenAmount(account, mints[index], holder).toString() : '0',
+    );
+    return { cash, yes, no };
   }
   async teamClaimTransaction(
     binding: MarketBinding,
@@ -404,14 +432,7 @@ export class MarketClient {
       const account = accounts[i];
       if (!account) continue;
       const mint = state.mints[side];
-      if (
-        !account.owner.equals(TOKEN) ||
-        account.data.length !== 165 ||
-        !account.data.subarray(0, 32).equals(mint.toBuffer()) ||
-        !account.data.subarray(32, 64).equals(holder.toBuffer())
-      )
-        throw new TradeUnavailable('Invalid outcome token account');
-      const tokens = account.data.readBigUInt64LE(64);
+      const tokens = tokenAmount(account, mint, holder);
       const value = voided ? tokens / 2n : tokens;
       if (!value) continue;
       amount += value;

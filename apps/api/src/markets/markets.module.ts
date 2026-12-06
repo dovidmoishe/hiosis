@@ -56,6 +56,13 @@ class MarketsController {
       principal(r).userId,
     );
   }
+  @Post('position') @UseGuards(PrincipalGuard) position(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() b: WalletDto,
+    @Req() r: PrincipalRequest,
+  ) {
+    return this.markets.position(id, principal(r).userId, b.walletAccountId);
+  }
   @Post('claim') @UseGuards(PrincipalGuard) claim(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() b: WalletDto,

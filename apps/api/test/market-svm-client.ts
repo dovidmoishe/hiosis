@@ -131,6 +131,13 @@ async function run() {
     client.read({ ...input, wallets: [...input.wallets].reverse() }),
     /binding mismatch/,
   );
+  const live = await client.read(input);
+  assert.ok(live);
+  const position = await client.position(
+    live.state.mints,
+    live.slot,
+    new PublicKey(input.trader),
+  );
   const { transaction, price } = await client.tradeTransaction(
     input,
     new PublicKey(input.trader),
@@ -147,6 +154,7 @@ async function run() {
       tx: transaction
         .serialize({ requireAllSignatures: false })
         .toString('base64'),
+      position,
       tokens: String(price.tokens),
       cash: String(price.cash),
     }),

@@ -341,6 +341,10 @@ void test('market routes validate base units and require authentication before t
   const path = '/api/v1/matches/' + randomUUID() + '/market';
   await http.get(path).expect(404);
   await http
+    .post(path + '/position')
+    .send({ walletAccountId: randomUUID() })
+    .expect(401);
+  await http
     .get(path + '/quote')
     .query({ side: 'yes', direction: 'buy', gross: '1.5' })
     .expect(400);

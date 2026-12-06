@@ -350,6 +350,19 @@ export class MarketsService {
     if (!wallet) throw new ForbiddenException('Ready Devnet wallet required');
     return wallet;
   }
+  async position(id: string, user: string, accountId: string) {
+    const wallet = await this.wallet(user, accountId);
+    const { chain, live } = await this.load(id);
+    if (!live) throw new ConflictException('Market has not opened');
+    const holder = new PublicKey(wallet.address);
+    try {
+      return await chain.position(live.state.mints, live.slot, holder);
+    } catch {
+      throw new ServiceUnavailableException(
+        'Wallet balances are temporarily unavailable',
+      );
+    }
+  }
   async claim(id: string, user: string, accountId: string, teamShare = false) {
     const binding = await this.binding(id);
     const wallet = await this.wallet(user, accountId);

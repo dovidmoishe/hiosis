@@ -99,7 +99,7 @@ export function competitionGateway(
                     new RegExp(`^public/${uuid}$`, "i").test(path)
                   : ["policies", "qualifiers"].includes(path)));
     if (domain === "matches") {
-      if (write ? !new RegExp(`^${uuid}/market/(?:transaction|claim|team-claim)$`, "i").test(path) : !marketRead) return fail(404,"Not found");
+      if (write ? !new RegExp(`^${uuid}/market/(?:transaction|claim|team-claim|position)$`, "i").test(path) : !marketRead) return fail(404,"Not found");
     } else if (
       write
         ? !writes.has(path)

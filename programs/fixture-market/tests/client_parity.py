@@ -164,6 +164,13 @@ class ClientParity(unittest.TestCase):
                 side=["yes", "no"][side],
                 gross=str(gross),
             )
+            balances = [cash, *map(ata, mints)]
+            data["owners"] = {}
+            for key in balances:
+                account = f.vm.get_account(key)
+                if account:
+                    data["accounts"][str(key)] = base64.b64encode(account.data).decode()
+                    data["owners"][str(key)] = str(account.owner)
             result = json.loads(
                 subprocess.check_output(
                     [api / "node_modules/.bin/tsx", "test/market-svm-client.ts"],
@@ -171,6 +178,10 @@ class ClientParity(unittest.TestCase):
                     input=json.dumps(data).encode(),
                 )
             )
+            self.assertEqual(result["position"], {
+                label: str(f.balance(key) if f.vm.get_account(key) else 0)
+                for label, key in zip(["cash", "yes", "no"], balances)
+            })
             pos = ata(mints[side])
             before = f.balance(pos) if f.vm.get_account(pos) else 0
             cash_before = f.balance(cash)
