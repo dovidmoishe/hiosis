@@ -1,3 +1,4 @@
+import { EventCover } from "./event-cover";
 import Link from "next/link";
 import { Icon } from "./icons";
 import { PublicTime } from "./public-time";
@@ -22,33 +23,25 @@ export function OriginBadge({ category }: { category: string }) {
 export function EventCard({ event }: { event: PublicEvent }) {
   return (
     <article className="public-event-card">
-      <div className="public-card-top">
-        <OriginBadge category={event.category} />
-        {event.live && (
-          <span className="live-badge">
-            <span />
-            Live
-          </span>
-        )}
+      <div className="event-card-media">
+        <EventCover id={event.id}/>
+        <div className="public-card-top">
+          <OriginBadge category={event.category}/>
+          {event.live && <span className="live-badge"><span/>Live</span>}
+        </div>
       </div>
-      <p className="public-game-label">{event.gameName}</p>
-      <h2>
-        <Link href={`/tournaments/${event.id}`}>{event.name}</Link>
-      </h2>
-      <p className="public-organiser">By {event.organiser}</p>
-      <div className="public-card-meta">
-        <span>
-          <Icon name="team" />
-          {event.teamCount} / {event.capacity} teams
-        </span>
-        <span>{stateLabel(event.state)}</span>
+      <div className="event-card-body">
+        <p className="public-game-label">{event.gameName}</p>
+        <h2><Link href={`/tournaments/${event.id}`}>{event.name}</Link></h2>
+        <p className="public-organiser">By {event.organiser}</p>
+        <div className="public-card-meta">
+          <span><Icon name="team" size={15}/>{event.teamCount} / {event.capacity} teams</span>
+          <span>{stateLabel(event.state)}</span>
+        </div>
+        <div className="event-card-foot"><p className="public-card-time"><PublicTime value={event.startsAt}/></p>
+          <Link className="card-open" href={`/tournaments/${event.id}`} aria-label="View tournament"><Icon name="arrow" size={18}/></Link>
+        </div>
       </div>
-      <p className="public-card-time">
-        <PublicTime value={event.startsAt} />
-      </p>
-      <Link className="public-card-action" href={`/tournaments/${event.id}`}>
-        View tournament
-      </Link>
     </article>
   );
 }

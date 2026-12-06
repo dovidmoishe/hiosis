@@ -1,6 +1,14 @@
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   Add01Icon,
+  ArrowUpRight01Icon,
+  Calendar03Icon,
+  ClipboardCheckIcon,
+  GameController03Icon,
+  Mail01Icon,
+  PlayCircleIcon,
+  Search01Icon,
+  WorkflowSquare01Icon,
   Activity01Icon,
   ChampionIcon,
   Copy01Icon,
@@ -16,6 +24,14 @@ import {
 
 const icons = {
   add: Add01Icon,
+  arrow: ArrowUpRight01Icon,
+  calendar: Calendar03Icon,
+  checklist: ClipboardCheckIcon,
+  game: GameController03Icon,
+  inbox: Mail01Icon,
+  live: PlayCircleIcon,
+  search: Search01Icon,
+  draw: WorkflowSquare01Icon,
   activity: Activity01Icon,
   arena: Home01Icon,
   copy: Copy01Icon,

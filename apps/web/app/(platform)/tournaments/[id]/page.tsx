@@ -1,3 +1,4 @@
+import { EventCover } from "@/components/event-cover";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { publicData, publicId, publicCanonical } from "@/lib/public-server";
@@ -42,6 +43,7 @@ export default async function Tournament({
       <Link className="public-back-link" href="/tournaments">
         All tournaments
       </Link>
+      <EventCover id={event.id}/>
       <header className="public-event-hero">
         <div>
           <div className="public-card-top">
@@ -60,9 +62,11 @@ export default async function Tournament({
           <p>By {event.organiser}</p>
         </div>
         {!["completed", "archived", "cancelled"].includes(event.state) && (
-          <Link href="/competitions" className="button">
-            Team applications
-          </Link>
+          <aside className="entry-panel" aria-label="Team applications">
+            <span>Accepted teams</span>
+            <strong>{event.teamCount} <small>/ {event.capacity}</small></strong>
+            <Link href="/competitions" className="button">Team applications</Link>
+          </aside>
         )}
       </header>
       {event.state === "cancelled" && (

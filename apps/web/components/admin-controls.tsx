@@ -4,18 +4,19 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Icon } from './icons';
 
-export function AdminNavigation({ capabilities }: { capabilities: string[] }) {
+export function AdminNavigation({ capabilities, children }: { capabilities: string[]; children: React.ReactNode }) {
   const pathname = usePathname();
+  const [expanded, setExpanded] = useState(false);
   const items = [
-    { href: '/admin', label: 'Overview', capability: 'admin:access' },
-    { href: '/admin/staff', label: 'Permissions', capability: 'staff:read' },
-    { href: '/admin/governance', label: 'Organisations', capability: 'staff:manage' },
-    { href: '/admin/games', label: 'Games', capability: 'titles:manage' },
-    { href: '/admin/profiles', label: 'Handle reviews', capability: 'profiles:confirm' },
-    { href: '/admin/eligibility', label: 'Eligibility', capability: 'eligibility:manage' },
-    { href: '/admin/activity', label: 'Activity', capability: 'audit:read' },
+    { href: '/admin', label: 'Overview', icon: 'organiser', capability: 'admin:access' },
+    { href: '/admin/staff', label: 'Permissions', icon: 'passkey', capability: 'staff:read' },
+    { href: '/admin/governance', label: 'Organisations', icon: 'team', capability: 'staff:manage' },
+    { href: '/admin/games', label: 'Games', icon: 'game', capability: 'titles:manage' },
+    { href: '/admin/profiles', label: 'Handle reviews', icon: 'user', capability: 'profiles:confirm' },
+    { href: '/admin/eligibility', label: 'Eligibility', icon: 'checklist', capability: 'eligibility:manage' },
+    { href: '/admin/activity', label: 'Activity', icon: 'activity', capability: 'audit:read' },
   ] as const;
-  return <nav aria-label="Administration">{items.filter(item => capabilities.includes(item.capability)).map(item => <Link key={item.href} href={item.href} aria-current={pathname === item.href ? 'page' : undefined}>{item.label}</Link>)}</nav>;
+  return <><button type="button" className="staff-menu-toggle" aria-controls="staff-menu" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? "Close menu" : "Staff menu"}</button><div id="staff-menu" data-open={expanded}><nav aria-label="Administration">{items.filter(item => capabilities.includes(item.capability)).map(item => <Link key={item.href} href={item.href} onClick={() => setExpanded(false)} aria-current={pathname === item.href ? 'page' : undefined}><Icon name={item.icon}/>{item.label}</Link>)}</nav>{children}</div></>;
 }
 
 export function VerifyStaff({onVerified}: {onVerified?:()=>void} = {}) {

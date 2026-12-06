@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
 import './globals.css';
+import './workspace-theme.css';
 
 const manrope = localFont({
   src: './fonts/manrope-variable.ttf',

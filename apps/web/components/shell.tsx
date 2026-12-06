@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { Icon } from './icons';
 import { Navigation } from './navigation';
 import { HiosisBrand } from './brand';
 
@@ -10,6 +11,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <Navigation/>
     </aside>
     <div className="main-column">
+      <header className="workspace-bar">
+        <form className="workspace-search" action="/tournaments" role="search" aria-label="Tournament directory">
+          <button aria-label="Search tournament directory"><Icon name="search" size={18}/></button>
+          <input type="search" name="query" aria-label="Search tournament directory" placeholder="Search tournaments and games" maxLength={80}/>
+        </form>
+        <div className="workspace-actions">
+          <Link href="/notifications" aria-label="Open notifications"><Icon name="inbox"/></Link>
+          <Link href="/dashboard" aria-label="Open account"><Icon name="user"/></Link>
+        </div>
+      </header>
       <main id="main" tabIndex={-1}>{children}</main>
     </div>
   </div>;
