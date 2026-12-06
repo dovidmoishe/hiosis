@@ -138,8 +138,8 @@ export async function rehearseTicket(context, url, teams) {
           status: 401,
           json: {
             code: 16,
-            message: "expired api key",
-            details: [{ turnkeyErrorCode: "API_KEY_EXPIRED" }],
+            message: cancelled ? "expired api key" : "no user credentials found in organization with that public key",
+            details: [{ turnkeyErrorCode: cancelled ? "API_KEY_EXPIRED" : "PUBLIC_KEY_NOT_FOUND" }],
           },
         });
       tx.sign(signer);

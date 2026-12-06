@@ -102,6 +102,17 @@ export function authMessage(error: unknown) {
 
 export class WalletVerificationRequired extends Error {}
 
+function signingCredentialUnavailable(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  if ('details' in error && Array.isArray(error.details)) {
+    const missing = error.details.some((detail: unknown) =>
+      typeof detail === 'object' && detail !== null && 'turnkeyErrorCode' in detail &&
+      (detail.turnkeyErrorCode === 'API_KEY_EXPIRED' || detail.turnkeyErrorCode === 'PUBLIC_KEY_NOT_FOUND'));
+    if (missing) return true;
+  }
+  return /\b(?:API_KEY_EXPIRED|PUBLIC_KEY_NOT_FOUND|expired api key)\b/i.test(error.message);
+}
+
 export async function signMarketTrade(account: Account, walletId: string, unsigned: string) {
   const wallet=account.wallet.accounts.find(w=>w.id===walletId && w.network==='devnet');
   if(!wallet || account.wallet.state!=='ready') throw new Error('A ready Devnet wallet is required.');
@@ -113,10 +124,7 @@ export async function signMarketTrade(account: Account, walletId: string, unsign
     if(activity.status!=='ACTIVITY_STATUS_COMPLETED'||!signedTransaction)throw new Error('Turnkey did not approve the transaction.');
     return signedTransaction;
   } catch (error) {
-    if (error instanceof Error && (
-      ('details' in error && Array.isArray(error.details) && error.details.some(detail => detail?.turnkeyErrorCode === 'API_KEY_EXPIRED')) ||
-      /\bAPI_KEY_EXPIRED\b|\bexpired api key\b/i.test(error.message)
-    )) throw new WalletVerificationRequired();
+    if (signingCredentialUnavailable(error)) throw new WalletVerificationRequired();
     throw error;
   }
 }
