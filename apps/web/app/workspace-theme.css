@@ -39,7 +39,7 @@ body, .app-shell, .admin-shell { background: var(--paper); }
 .workspace-actions a { background: white; border: 1px solid var(--line); }
 .workspace-actions a:last-child { background: var(--action); color: white; }
 .workspace-actions a:hover { box-shadow: 0 0 0 2px var(--soft-rose); }
-.button, .filter-toggle, .staff-menu-toggle, .nav-toggle { border-radius: 999px; }
+.button, .button.small, .filter-toggle, .staff-menu-toggle, .nav-toggle { border-radius: 999px; }
 .button { background: var(--action); border: 1px solid var(--action); color: white; min-height: 42px; font-size: 13px; font-weight: 650; padding: 10px 18px; text-align: center; justify-content: center; }
 .button:hover:not(:disabled) { background: #58202e; border-color: #58202e; color: white; }
 .button.secondary, .team-list-heading .button { background: var(--surface); color: var(--action); border: 1px solid var(--line); }
@@ -84,12 +84,11 @@ body, .app-shell, .admin-shell { background: var(--paper); }
 .arena-heading h1 { margin: 0; }
 .arena-heading { margin-bottom: 20px; }
 .arena-destinations { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
-.arena-tile { position: relative; min-height: clamp(122px,10.5vw,164px); padding: clamp(14px,1.6vw,24px); display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 12px; color: #302428; border-radius: var(--radius-card); transition: box-shadow .15s; }
+.arena-tile { position: relative; min-height: clamp(104px,8vw,128px); padding: clamp(14px,1.6vw,24px); display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 12px; color: #302428; border-radius: var(--radius-card); transition: box-shadow .15s; }
 .arena-tile:hover { box-shadow: inset 0 0 0 2px #55353955; }
 .arena-tile strong { font-size: clamp(15px,1.45vw,22px); line-height: 1.15; letter-spacing: -.045em; }
-.tile-symbol, .tile-launch, .agenda-symbol, .card-open { display: inline-grid; place-items: center; flex-shrink: 0; }
-.tile-symbol { color: #512c32; background: #ffffff54; border-radius: 14px; width: 44px; height: 44px; }
-.tile-launch { position: absolute; right: 14px; top: 14px; width: 25px; height: 25px; border: 1px solid #51404442; border-radius: 50%; }
+.tile-symbol, .agenda-symbol, .card-open { display: inline-grid; place-items: center; flex-shrink: 0; }
+.tile-symbol { color: #512c32; }
 .tone-rose { background: var(--soft-rose); } .tone-peach { background: var(--soft-peach); }
 .tone-sage { background: var(--soft-sage); } .tone-lilac { background: var(--soft-lilac); }
 .arena-feed, .arena-agenda { margin-top: clamp(24px,3vw,42px); }
@@ -105,11 +104,11 @@ body, .app-shell, .admin-shell { background: var(--paper); }
 .cover-lan { background-image: url('/images/cover-lan.webp'); }
 .event-card-media .public-card-top { position: absolute; inset: 10px 10px auto; }
 .event-card-media .origin-badge { background: var(--paper); color: var(--action); border: 0; font-size: 10px; padding: 4px 9px; }
-.event-card-body { padding: 16px 18px 8px; display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.event-card-body { padding: 14px 16px 8px; display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .event-card-body .public-game-label { margin: 0 0 5px; color: var(--muted); }
 .event-card-body h2 { margin: 0 0 4px; font: 650 clamp(18px,1.45vw,24px)/1.2 var(--font-ui); letter-spacing: -.04em; text-transform: none; }
 .event-card-body .public-organiser { margin: 0; }
-.event-card-body .public-card-meta { margin: auto 0 0; padding: 16px 0 10px; }
+.event-card-body .public-card-meta { margin: auto 0 0; padding: 9px 0 8px; }
 .event-card-body .public-card-meta span:last-child { color: var(--garnet); background: #f4e7e3; border-radius: 20px; padding: 3px 8px; font-size: 11px; }
 .event-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 5px; border-top: 1px solid var(--line); padding-top: 5px; }
 .event-card-foot p { margin: 0; font-size: 11px; }
@@ -124,8 +123,13 @@ body, .app-shell, .admin-shell { background: var(--paper); }
 .agenda-symbol { width: 35px; height: 35px; border-radius: 10px; background: var(--soft-rose); }
 .arena-agenda time { color: var(--muted); font-size: 12px; }
 .arena-empty { margin: 0; padding: 32px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); color: var(--muted); }
-.market-direction button, .market-options button { border-radius: var(--radius-field); }
-.market-direction button { border-radius: 999px; }
+/* Outcome choice and order direction have different roles in the ticket. */
+.market-options button { border-radius: var(--radius-field); background: var(--surface); border-color: #bdb4b0; }
+.market-options button[aria-pressed=true] { border-color: var(--garnet); background: #f7e8e5; color: var(--action); box-shadow: inset 0 0 0 1px var(--garnet); }
+.market-options strong, .market-summary dd { font-variant-numeric: tabular-nums; }
+.market-direction { padding: 3px; gap: 2px; background: #e9e6df; border-radius: 999px; }
+.market-direction button { border: 0; border-radius: 999px; background: transparent; }
+.market-direction button[aria-pressed=true] { background: var(--surface); color: var(--action); box-shadow: 0 1px 3px #35171d26; }
 @media(min-width:681px){
   .sidebar,.admin-sidebar { width: clamp(196px,17.5vw,252px); }
   .sidebar nav { gap: 18px; margin-top: 30px; }
@@ -141,8 +145,7 @@ body, .app-shell, .admin-shell { background: var(--paper); }
   .workspace-search input { font-size:12px; padding-right:8px; }
   .arena-dashboard { padding-top:20px; }
   .arena-destinations { gap:8px; }
-  .arena-tile { min-height:105px; }
-  .tile-symbol { width:34px;height:34px;border-radius:10px; }
+  .arena-tile { min-height:92px; }
   .tile-symbol svg { width:22px;height:22px; }
   .arena-agenda a:not(.text-action) { grid-template-columns:auto 1fr auto; gap:3px 9px; }
   .agenda-symbol { grid-row:span 2; }
@@ -161,3 +164,17 @@ body, .app-shell, .admin-shell { background: var(--paper); }
 .entry-panel>strong { font-size:22px; letter-spacing:-.05em; }
 .entry-panel .button { grid-column:1/-1; }
 @media(max-width:680px){ .public-event-hero { flex-direction:column; align-items:stretch; } .entry-panel { min-width:0; } }
+
+/* An inset image edge and one footer action keep tournament cards easy to scan. */
+.event-card-media { margin: 5px 5px 0; overflow: hidden; border-radius: calc(var(--radius-card) - 5px); }
+.event-card-body .public-card-meta { justify-content: flex-start; gap: 10px; }
+.event-card-body .public-card-meta span:last-child { background: transparent; padding: 0; color: var(--muted); }
+.event-card-body .public-card-meta span:last-child::before { content: "·"; margin-right: 8px; }
+.card-open { height: 32px; width: 32px; }
+.button:focus-visible, .market-options button:focus-visible { outline: 2px solid var(--garnet); outline-offset: 3px; box-shadow: none; }
+.button:not(:disabled):active { transform: translateY(1px); }
+@media (min-width: 900px) {
+  .public-event-hero:has(.entry-panel) { align-items: flex-start; gap: 28px; }
+  .entry-panel { position: relative; margin: -60px 18px 0 0; padding: 20px; box-shadow: 0 5px 18px #35171d12; }
+}
+@media (prefers-reduced-motion: reduce) { .button:not(:disabled):active { transform: none; } }

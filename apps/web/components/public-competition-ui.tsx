@@ -32,11 +32,10 @@ export function EventCard({ event }: { event: PublicEvent }) {
         </div>
       </div>
       <div className="event-card-body">
-        <p className="public-game-label">{event.gameName}</p>
         <h2><Link href={`/tournaments/${event.id}`}>{event.name}</Link></h2>
-        <p className="public-organiser">By {event.organiser}</p>
+        <p className="public-organiser">{event.gameName} · <span>By {event.organiser}</span></p>
         <div className="public-card-meta">
-          <span><Icon name="team" size={15}/>{event.teamCount} / {event.capacity} teams</span>
+          <span>{event.teamCount} / {event.capacity} teams</span>
           <span>{stateLabel(event.state)}</span>
         </div>
         <div className="event-card-foot"><p className="public-card-time"><PublicTime value={event.startsAt}/></p>

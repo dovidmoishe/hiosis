@@ -25,7 +25,6 @@ export default async function Home() {
     <nav className="arena-destinations" aria-label="Tournament tools">
       {destinations.map(item => <Link key={item.href} className={`arena-tile tone-${item.tone}`} href={item.href}>
         <span className="tile-symbol"><Icon name={item.icon} size={30}/></span>
-        <span className="tile-launch"><Icon name="arrow" size={16}/></span>
         <strong>{item.title}</strong>
       </Link>)}
     </nav>
