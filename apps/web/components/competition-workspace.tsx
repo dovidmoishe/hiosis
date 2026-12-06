@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { competitionRequest as api, message } from "@/lib/competition-client";
 import { catalogueRequest, type Title } from "@/lib/catalogue-client";
-import { Icon } from "./icons";
+import { DisclosureIcon, Icon } from "./icons";
 import { VerifyStaff } from "./admin-controls";
 type Event = {
   id: string;
@@ -214,7 +214,7 @@ export function CompetitionWorkspace() {
         </div>
       )}
       {notice && (
-        <p role="status" className="auth-notice">
+        <p role="status" className="workspace-notice">
           {notice}
         </p>
       )}
@@ -235,7 +235,7 @@ export function CompetitionWorkspace() {
       </div>
       {!rows.length && <p>No published tournaments yet.</p>}
       <details className="team-create">
-        <summary>Create an official season</summary>
+        <summary>Create an official season <DisclosureIcon /></summary>
         <form
           className="auth-fields"
           onSubmit={(e) => {
@@ -279,7 +279,7 @@ export function CompetitionWorkspace() {
       <details className="team-create">
         <summary>
           Create a tournament
-          <Icon name="add" />
+          <DisclosureIcon />
         </summary>
         <form
           key={String(editing?.id ?? "new")}

@@ -61,7 +61,7 @@ export function RegistryPolicy({
           />
         </label>
         <label>
-          Reason
+          Reason for inactivity policy change
           <input name="reason" minLength={8} maxLength={500} required />
         </label>
         <p>

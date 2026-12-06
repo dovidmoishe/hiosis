@@ -1,4 +1,5 @@
 import { EventCover } from "./event-cover";
+import { StandingsScroll } from "./standings-scroll";
 import Link from "next/link";
 import { Icon } from "./icons";
 import { PublicTime } from "./public-time";
@@ -156,12 +157,7 @@ export function StandingsTable({ standings }: { standings: Standings | null }) {
         {standings.final ? "Final standings" : "Published standings"} / revision{" "}
         {standings.revision}
       </p>
-      <div
-        className="public-table-scroll"
-        role="region"
-        aria-label="Published tournament standings"
-        tabIndex={0}
-      >
+      <StandingsScroll>
         <table className="public-table">
           <caption className="sr-only">
             {standings.final ? "Final" : "Current"} published tournament
@@ -194,7 +190,7 @@ export function StandingsTable({ standings }: { standings: Standings | null }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </StandingsScroll>
     </>
   );
 }

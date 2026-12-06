@@ -1,3 +1,4 @@
+import { DiscoveryRefinements } from "@/components/discovery-refinements";
 import Link from "next/link";
 import { publicData, publicId } from "@/lib/public-server";
 import type { Discovery } from "@/lib/public-types";
@@ -40,6 +41,10 @@ export default async function Tournaments({
     else p.delete("offset");
     return `/tournaments${p.size ? "?" + p.toString() : ""}`;
   }
+  const filtered =
+    invalid ||
+    ["query", "gameId", "category"].some((key) => params.has(key)) ||
+    (params.get("status") ?? "all") !== "all";
   return (
     <div className="public-workspace">
       <header className="public-hero">
@@ -64,48 +69,56 @@ export default async function Tournaments({
             placeholder="Tournament or game"
           />
         </label>
-        <label>
-          Game
-          <select
-            name="gameId"
-            aria-label="Game"
-            defaultValue={params.get("gameId") ?? ""}
-          >
-            <option value="">All games</option>
-            {data?.games.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Organiser
-          <select
-            name="category"
-            aria-label="Organiser category"
-            defaultValue={params.get("category") ?? ""}
-          >
-            <option value="">All organisers</option>
-            <option value="official">Official Immortalz</option>
-            <option value="community">Community-organised</option>
-            <option value="publisher">Game-organised</option>
-          </select>
-        </label>
-        <label>
-          Status
-          <select
-            name="status"
-            aria-label="Tournament status"
-            defaultValue={params.get("status") ?? "all"}
-          >
-            <option value="all">All tournaments</option>
-            <option value="live">Live now</option>
-            <option value="upcoming">Upcoming</option>
-            <option value="completed">Completed</option>
-            <option value="cancelled">Cancelled</option>
-          </select>
-        </label>
+        <DiscoveryRefinements
+          applied={
+            Number(params.has("gameId")) +
+            Number(params.has("category")) +
+            Number(params.has("status") && params.get("status") !== "all")
+          }
+        >
+          <label>
+            Game
+            <select
+              name="gameId"
+              aria-label="Game"
+              defaultValue={params.get("gameId") ?? ""}
+            >
+              <option value="">All games</option>
+              {data?.games.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Organiser
+            <select
+              name="category"
+              aria-label="Organiser category"
+              defaultValue={params.get("category") ?? ""}
+            >
+              <option value="">All organisers</option>
+              <option value="official">Official Immortalz</option>
+              <option value="community">Community-organised</option>
+              <option value="publisher">Game-organised</option>
+            </select>
+          </label>
+          <label>
+            Status
+            <select
+              name="status"
+              aria-label="Tournament status"
+              defaultValue={params.get("status") ?? "all"}
+            >
+              <option value="all">All tournaments</option>
+              <option value="live">Live now</option>
+              <option value="upcoming">Upcoming</option>
+              <option value="completed">Completed</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </label>
+        </DiscoveryRefinements>
         <button className="button" type="submit">
           Find events
         </button>
@@ -116,7 +129,7 @@ export default async function Tournaments({
             ? "Live tournaments"
             : "The tournament circuit"}
         </h2>
-        <Link href="/tournaments">Clear filters</Link>
+        {filtered && <Link href="/tournaments">Clear filters</Link>}
       </div>
       {invalid ? (
         <div className="public-empty" role="alert">
@@ -131,7 +144,7 @@ export default async function Tournaments({
             Try another search or check back when organisers publish their next
             event.
           </p>
-          <Link href="/tournaments">View all tournaments</Link>
+          {filtered && <Link href="/tournaments">View all tournaments</Link>}
         </div>
       ) : (
         <div className="public-event-grid">

@@ -176,7 +176,7 @@ export function MatchOperations() {
         </div>
       )}
       {notice && (
-        <p role="status" className="auth-notice">
+        <p role="status" className="workspace-notice">
           {notice}
         </p>
       )}
@@ -250,13 +250,14 @@ export function MatchOperations() {
                 <option value="manual">Manual order</option>
               </select>
             </label>
-            <ol>
+            <ol className="seed-order">
               {order.map((id, index) => (
                 <li key={id}>
                   {entries.find((e) => e.id === id)?.name}
                   <button
                     type="button"
                     className="text-button"
+                    aria-label={`Move up ${entries.find((entry) => entry.id === id)?.name ?? "team"}`}
                     disabled={!index || busy}
                     onClick={() => {
                       const next = [...order];

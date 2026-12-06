@@ -88,7 +88,7 @@ export function ReadinessResult({ data }: { data: Readiness }) {
           <span className={c.met ? "readiness-met" : "readiness-missing"}>
             {c.target === 0
               ? "Not required"
-              : `${c.met ? "Complete" : "Remaining"} / ${c.current} of ${c.target}`}
+              : `${c.met ? "Complete" : "Remaining"} · ${c.current} of ${c.target}`}
           </span>
         </li>
       ))}

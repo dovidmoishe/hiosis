@@ -141,6 +141,7 @@ export function ResultsWorkspace() {
     <>
       <VerifyStaff onVerified={() => void load(matchId)} />
       <MatchPicker
+        currentMatch={work?.match}
         disabled={busy}
         onSelect={(id) => {
           setMatchId(id);

@@ -84,6 +84,7 @@ export function MatchViewContent({ initial }: { initial: MatchView }) {
             {match.stageName} / {formatLabel(match.format)}
           </p>
         </div>
+        {result && <a className="section-jump" href="#results">View verified result</a>}
         <ShareMatch matchId={match.id} />
       </header>
       <div className="match-lineup-banner">

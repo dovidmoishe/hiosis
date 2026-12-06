@@ -8,7 +8,7 @@ import { useRouter } from 'next/navigation';
 import { authMessage, authRequest, completeEmail, loginPasskey, startEmail, type AuthConfig } from '@/lib/auth-client';
 
 type WalletVerification = { email?: string; onVerified: () => void; onCancel: () => void };
-export function AuthForm({ mode = 'sign-in', walletVerification }: { mode?: 'sign-in' | 'sign-up' | 'recovery'; walletVerification?: WalletVerification }) {
+export function AuthForm({ mode = 'sign-in', destination = '/dashboard', walletVerification }: { destination?: string; mode?: 'sign-in' | 'sign-up' | 'recovery'; walletVerification?: WalletVerification }) {
   const router = useRouter();
   const recovery = mode === 'recovery';
   const [config, setConfig] = useState<AuthConfig | null>(null);
@@ -23,14 +23,14 @@ export function AuthForm({ mode = 'sign-in', walletVerification }: { mode?: 'sig
   useEffect(() => {
     if (recovery || walletVerification) return;
     let active = true;
-    authRequest('me').then(() => { if (active) router.replace('/dashboard'); }).catch(() => undefined);
+    authRequest('me').then(() => { if (active) router.replace(destination); }).catch(() => undefined);
     return () => { active = false; };
-  }, [recovery, router, walletVerification]);
+  }, [destination, recovery, router, walletVerification]);
   useEffect(() => { if (challenge) codeInput.current?.focus(); }, [challenge]);
 
   function finish() {
     if (walletVerification) walletVerification.onVerified();
-    else { router.replace('/dashboard'); router.refresh(); }
+    else { router.replace(destination); router.refresh(); }
   }
   async function send(event?: React.FormEvent) {
     event?.preventDefault();
@@ -64,7 +64,7 @@ export function AuthForm({ mode = 'sign-in', walletVerification }: { mode?: 'sig
     <section className="auth-card" aria-labelledby="auth-title" aria-busy={busy}>
       {!walletVerification && <HiosisMark className="auth-insignia"/>}
       <h1 id="auth-title">{challenge ? 'Check your inbox.' : walletVerification ? 'Verify your wallet.' : recovery ? 'Recover account.' : mode === 'sign-up' ? 'Join Hiosis.' : 'Sign in.'}</h1>
-      <p className="auth-intro">{challenge ? <>Code sent to <strong>{email}</strong>.</> : recovery ? 'Verify your email. Other sessions will be signed out.' : 'Sign in or create your player account.'}</p>
+      <p className="auth-intro">{challenge ? <>Code sent to <strong>{email}</strong>.</> : recovery ? 'Verify your email. Other sessions will be signed out.' : mode === 'sign-up' ? 'Verify your email to create your player account.' : 'Use your account email or a linked passkey.'}</p>
       {!config && !error && <p role="status" className="field-help">Connecting...</p>}
       {unavailable && <div className="auth-notice" role="status">Sign-in opens soon.</div>}
       {error && <div className="auth-error" role="alert">{error}</div>}
@@ -81,7 +81,7 @@ export function AuthForm({ mode = 'sign-in', walletVerification }: { mode?: 'sig
           <input id="auth-email" name="email" type="email" autoComplete="email" maxLength={254} placeholder="you@example.com" required readOnly={!!walletVerification?.email} value={email} disabled={busy || unavailable} onChange={e => setEmail(e.target.value)}/>
           <button className="button" disabled={busy || !config?.enabled}>{busy ? 'Sending code...' : 'Continue with email'}</button>
         </form>
-        {!recovery && <><div className="auth-divider"><span>OR</span></div><button type="button" className="button secondary full-width" disabled={busy || !config?.enabled} onClick={() => void passkey()}>Sign in with a passkey <Icon name="passkey"/></button></>}
+        {!recovery && <><div className="auth-divider"><span>OR</span></div><button type="button" className="button secondary full-width" disabled={busy || !config?.enabled} onClick={() => void passkey()}>{mode === 'sign-up' ? 'Already registered? Use a passkey' : 'Sign in with a passkey'} <Icon name="passkey"/></button></>}
       </>}
       <div className="auth-card-footer">{walletVerification ? <button type="button" className="text-button" disabled={busy} onClick={walletVerification.onCancel}>Back to ticket</button> : recovery ? <Link href="/sign-in">Back to sign in</Link> : <Link href="/recover">Recover account</Link>}</div>
     </section>

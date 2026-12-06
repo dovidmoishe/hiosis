@@ -63,6 +63,7 @@ export function EligibilityManager() {
   const [decision, setDecision] = useState<Readiness | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [needsReview, setNeedsReview] = useState(false);
   const [busy, setBusy] = useState(false);
   async function workspace() {
     const d = await api<{
@@ -195,7 +196,7 @@ export function EligibilityManager() {
         </div>
       )}
       {notice && (
-        <p className="auth-notice" role="status">
+        <p className={needsReview ? "auth-notice" : "success-notice"} role="status">
           {notice}
         </p>
       )}
@@ -283,7 +284,7 @@ export function EligibilityManager() {
               setBusy(true);
               setError("");
               try {
-                await api("eligibility", "policies", {
+                const published = await api<{ revision: number }>("eligibility", "policies", {
                   gameId,
                   ...(eventId ? { tournamentId: eventId } : {}),
                   expectedRevision: previous?.revision ?? 0,
@@ -291,7 +292,8 @@ export function EligibilityManager() {
                   reason: f.get("reason"),
                 });
                 await loadScope(gameId, eventId);
-                setNotice("Requirements published as a new version.");
+                setNeedsReview(false);
+                setNotice(`Requirements published as revision ${published.revision}.`);
               } catch (e) {
                 setError(message(e));
               } finally {
@@ -419,6 +421,9 @@ export function EligibilityManager() {
               age and qualifiers. Suspension rules always apply. Points come
               only from verified played matches.
             </p>
+            <p className="policy-scope">
+              <span>Publishing for <strong>{selectedEvent?.name ?? titles.find((t) => t.id === gameId)?.name}</strong> · {previous ? `Current revision ${previous.revision}` : "First revision"}</span>
+            </p>
             <label>
               Publication reason
               <input name="reason" required minLength={8} maxLength={500} />
@@ -465,6 +470,7 @@ export function EligibilityManager() {
                         reason: new FormData(e.currentTarget).get("reason"),
                       },
                     );
+                    setNeedsReview(d.state !== "resolved");
                     setNotice(
                       d.state === "resolved"
                         ? "Readiness case resolved with fresh evidence."
@@ -532,6 +538,7 @@ export function EligibilityManager() {
                     entryId: roster.id,
                     revision: roster.revision,
                   });
+                  setNeedsReview(false);
                   setNotice(d.message);
                   if (d.decision) setDecision({ ...d.decision, holds: [] });
                   setRosters(

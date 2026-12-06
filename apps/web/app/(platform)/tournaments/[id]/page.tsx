@@ -60,6 +60,7 @@ export default async function Tournament({
           </p>
           <h1>{event.name}</h1>
           <p>By {event.organiser}</p>
+          {standings?.final && <a className="section-jump" href="#standings">View final standings</a>}
         </div>
         {!["completed", "archived", "cancelled"].includes(event.state) && (
           <aside className="entry-panel" aria-label="Team applications">

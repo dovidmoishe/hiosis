@@ -41,7 +41,7 @@ export function AccountDashboard() {
     <div className="account-heading"><PageHeading title="Your account."/><button className="button secondary small" disabled={busy} onClick={() => void action(async () => { await logout(); setAccount(null); }, 'You\u2019re signed out.')}>Sign out <Icon name="logout" size={16}/></button></div>
     <div className="account-content" aria-busy={busy}>
       {error && <div className="auth-error" role="alert">{error}</div>}
-      {notice && <div className="auth-notice" role="status">{notice}</div>}
+      {notice && <div className="success-notice" role="status">{notice}</div>}
       <div className="account-grid">
         <section className="account-card">
           <div className="card-title-row"><h2>Player profile</h2><span className="status-pill">{account.user.profileComplete ? 'Complete' : 'Finish setup'}</span></div>

@@ -1,14 +1,10 @@
-import { PageHeading } from "@/components/shell";
+import { MemberWorkspace } from "@/components/member-workspace";
 import { NotificationInbox } from "@/components/notification-inbox";
-export default function Notifications() {
+
+export default function Page() {
   return (
-    <>
-      <PageHeading
-        title="Your inbox."
-      />
-      <div className="account-content">
-        <NotificationInbox />
-      </div>
-    </>
+    <MemberWorkspace title="Your inbox." path="/notifications">
+      <NotificationInbox />
+    </MemberWorkspace>
   );
 }

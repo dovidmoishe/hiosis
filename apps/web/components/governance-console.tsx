@@ -198,7 +198,7 @@ export function GovernanceConsole({
         </p>
       )}
       {notice && (
-        <p className="auth-notice" role="status">
+        <p className="success-notice" role="status">
           {notice}
         </p>
       )}
@@ -210,45 +210,6 @@ export function GovernanceConsole({
           <Link className="admin-account-link" href="/dashboard">
             Manage passkeys
           </Link>
-        </section>
-      )}
-      {platform && data.verified && (
-        <section className="admin-panel">
-          <h2>Create an organisation</h2>
-          <form
-            className="auth-fields"
-            onSubmit={(e) => void action(e, 'organisation_create')}
-          >
-            <label>
-              Name
-              <input name="name" required maxLength={80} />
-            </label>
-            <label>
-              Public slug
-              <input
-                name="slug"
-                required
-                pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                maxLength={80}
-              />
-            </label>
-            <label>
-              Owner
-              <select name="userId" required>
-                <option value="">Select owner</option>
-                {data.people.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {reason}
-            <button className="button" disabled={busy}>
-              Create organisation
-              <Icon name="add" />
-            </button>
-          </form>
         </section>
       )}
       <section className="admin-panel">
@@ -437,6 +398,45 @@ export function GovernanceConsole({
           </>
         )}
       </section>
+      {platform && data.verified && (
+        <details className="admin-panel task-disclosure">
+          <summary>Create an organisation</summary>
+          <form
+            className="auth-fields"
+            onSubmit={(e) => void action(e, 'organisation_create')}
+          >
+            <label>
+              Name
+              <input name="name" required maxLength={80} />
+            </label>
+            <label>
+              Public slug
+              <input
+                name="slug"
+                required
+                pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                maxLength={80}
+              />
+            </label>
+            <label>
+              Owner
+              <select name="userId" required>
+                <option value="">Select owner</option>
+                {data.people.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {reason}
+            <button className="button" disabled={busy}>
+              Create organisation
+              <Icon name="add" />
+            </button>
+          </form>
+        </details>
+      )}
       {data.verified && (
         <section className="admin-panel">
           <h2>Tournament staff</h2>
@@ -591,8 +591,8 @@ export function GovernanceConsole({
         </section>
       )}
       {platform && (
-        <section className="admin-panel">
-          <h2>Recovery reviews</h2>
+        <details className="admin-panel task-disclosure">
+          <summary>Recovery reviews</summary>
           <p>
             Verify identity independently before approving. Two different staff
             approvals are required.
@@ -642,7 +642,7 @@ export function GovernanceConsole({
               )}
             </article>
           ))}
-        </section>
+        </details>
       )}
     </div>
   );
