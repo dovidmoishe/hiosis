@@ -69,7 +69,7 @@ Organisers associate tournaments with configurable game/title labels and define 
 - Ordinary platform activity must not require blockchain transactions or an externally connected wallet.
 - Player-submitted score screenshots are excluded from the standard match-results flow. Staff may attach supporting audit material when available; players may raise disputes without gaining authority to enter official scores.
 - Entry fees, staking, wagering, token trading, and prize-payout infrastructure are not defined launch requirements. Eligibility must not depend on payment, gambling, or staking.
-- Stream recording, replay hosting, chat, donations, and advanced broadcast production are not assumed launch commitments; decisions are listed in section 27.
+- Stream recording, replay hosting, public broadcast chat, donations, and advanced broadcast production are not assumed launch commitments; decisions are listed in section 27.
 
 ### 3.3 Selected technology stack
 
@@ -222,6 +222,8 @@ Player profile context is private to its signed-in owner. Show title-specific cu
 - The agreed launch policy allows one active team membership per player within the same game/title; different titles remain independent.
 - Competition registrations must preserve the applicable roster snapshot and substitution/lock rules.
 - Ownership transfer, owner departure, substitutions, and roster changes during an accepted registration must have controlled rules.
+
+Each team has one private member chat at launch. Active roster membership grants access automatically. Each membership period can see only messages sent during that period. Leaving or removal revokes access immediately, including on an open client. Renaming the team or transferring ownership preserves the conversation. Members can send text, browse earlier messages, see unread activity, retry sends without duplicates, and report a message. The current owner can hide a message. Verified staff with platform audit access can inspect reported messages, including hidden ones.
 
 Invitation offers expire after 168 hours by default, configurable per title from 1 to 720 hours. Ownership offers expire after 24 hours by default, configurable from 1 to 168 hours. These are operational starting settings. Ownership acceptance requires a current team member and a recent sign-in or trusted staff proof; a proposal alone does not transfer control. Owners must transfer before leaving.
 
@@ -693,6 +695,7 @@ Readiness must be demonstrated using representative configured tournaments and s
 33. Inactivity warnings and slot release preserve history; reactivation respects current capacity.
 34. Failed wallet, notification, broadcast, or achievement publication operations have visible recoverable states without corrupting competition records.
 35. Selected achievements can be published on the chosen chain, with issuer attribution and duplicate-safe retry/correction behaviour, before claiming the on-chain milestone operational.
+36. Two teammates can exchange private chat messages. A new or returning member cannot retrieve earlier messages, a removed member cannot read or post, and a reported message remains available for authorised review after it is hidden.
 
 Passing the official-season journey alone does not prove the complete platform ready. Community/publisher permissions, public broadcasting, inactivity, and achievement operations also need their applicable acceptance checks.
 

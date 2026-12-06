@@ -178,3 +178,10 @@ body, .app-shell, .admin-shell { background: var(--paper); }
   .entry-panel { position: relative; margin: -60px 18px 0 0; padding: 20px; box-shadow: 0 5px 18px #35171d12; }
 }
 @media (prefers-reduced-motion: reduce) { .button:not(:disabled):active { transform: none; } }
+
+.team-chat { margin-block: 1rem; }
+.team-chat-messages { list-style: none; padding: 0; max-height: 28rem; overflow-y: auto; }
+.team-chat-messages li { padding-block: .75rem; border-bottom: 1px solid currentColor; }
+.team-chat-messages p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: .35rem; }
+.team-chat-messages time { font-size: .8em; }
+.team-chat-messages .text-button + .text-button { margin-inline-start: 1rem; }

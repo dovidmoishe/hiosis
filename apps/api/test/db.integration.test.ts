@@ -1,3 +1,5 @@
+import { TeamChatService } from '../src/teams/team-chat';
+import { AccessService } from '../src/access/access.service';
 import {
   OpeningWorker,
   openingTerms,
@@ -1274,4 +1276,82 @@ void test('void settlement requires an audited match cancellation and clear disp
     .set({ state: 'rejected' })
     .where(eq(s.resultRevisions.id, draft.id));
   assert.deepEqual(await check(), { side: 'void', revision: 3n });
+});
+
+void test('team chat follows membership periods and retains reported evidence', async () => {
+  const { owner, verifier, team, game } = await fixture();
+  const database = { db } as unknown as DatabaseService;
+  const chat = new TeamChatService(database, new AccessService(database));
+  async function session(userId: string) {
+    const [identity] = await db
+      .insert(s.authIdentities)
+      .values({
+        userId,
+        turnkeyUserId: randomUUID(),
+        turnkeyOrganisationId: randomUUID(),
+      })
+      .returning();
+    const [row] = await db
+      .insert(s.authSessions)
+      .values({
+        userId,
+        identityId: identity.id,
+        tokenHash: randomUUID(),
+        providerSessionHash: randomUUID(),
+        publicKey: 'key',
+        expiresAt: future,
+      })
+      .returning();
+    return { userId, sessionId: row.id, capabilities: new Set<string>() };
+  }
+  const captain = await session(owner.id),
+    player = await session(verifier.id);
+  const room = { teamId: team.id };
+  const send = { ...room, body: 'Practice at seven', clientId: randomUUID() };
+  await chat.send(captain, send);
+  await assert.rejects(chat.history(player, room), /membership/);
+  const membership = { ...room, gameId: game.id, userId: verifier.id };
+  const [member] = await db
+    .insert(s.teamMembers)
+    .values(membership)
+    .returning();
+  assert.equal((await chat.history(player, room)).items.length, 0);
+  const next = { ...send, clientId: randomUUID(), body: 'Ready?' };
+  await chat.send(captain, next);
+  await chat.send(captain, next);
+  const { items } = await chat.history(player, room);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].body, next.body);
+  const target = { ...room, messageId: items[0].id };
+  assert.equal((await chat.unread(player, room)).unread, true);
+  await chat.action(player, { ...target, action: 'read' });
+  assert.equal((await chat.unread(player, room)).unread, false);
+  await assert.rejects(
+    chat.action(player, { ...target, action: 'hide' }),
+    /owner/,
+  );
+  await chat.action(player, { ...target, action: 'report' });
+  await chat.action(captain, { ...target, action: 'hide' });
+  assert.equal((await chat.history(player, room)).items[0].body, null);
+  const [evidence] = await db
+    .select({ body: s.teamChatMessages.body })
+    .from(s.teamChatReports)
+    .innerJoin(
+      s.teamChatMessages,
+      eq(s.teamChatMessages.id, s.teamChatReports.messageId),
+    )
+    .where(eq(s.teamChatReports.messageId, target.messageId));
+  assert.equal(evidence.body, next.body);
+  await db
+    .update(s.teamMembers)
+    .set({ leftAt: new Date(), leaveReason: 'Left' })
+    .where(eq(s.teamMembers.id, member.id));
+  await assert.rejects(chat.history(player, room), /membership/);
+  await assert.rejects(chat.send(player, next), /membership/);
+  await db.insert(s.teamMembers).values(membership);
+  assert.equal((await chat.history(player, room)).items.length, 0);
+  await assert.rejects(
+    chat.action(player, { ...target, action: 'report' }),
+    /unavailable/,
+  );
 });

@@ -202,6 +202,12 @@ export class AdminController {
   ) {
     return this.admin.staff(principal(request), page);
   }
+  @Get('chat-reports') chatReports(
+    @Req() request: PrincipalRequest,
+    @Query(new PaginationPipe()) page: { limit: number; offset: number },
+  ) {
+    return this.admin.chatReports(principal(request), page);
+  }
   @Get('activity') activity(
     @Req() request: PrincipalRequest,
     @Query(new PaginationPipe()) page: { limit: number; offset: number },

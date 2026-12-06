@@ -99,6 +99,13 @@
       "when": 1796505787743,
       "tag": "0013_tournament_prize_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796549150492,
+      "tag": "0014_team_chat",
+      "breakpoints": true
     }
   ]
 }

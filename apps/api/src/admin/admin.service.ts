@@ -23,6 +23,8 @@ import {
   permissionGrants,
   staffAuthChallenges,
   staffPasskeyCounters,
+  teamChatMessages,
+  teamChatReports,
   teams,
   tournaments,
   users,
@@ -414,6 +416,28 @@ export class AdminService {
     return { items, ...page };
   }
 
+  async chatReports(actor: Principal, page: { limit: number; offset: number }) {
+    await this.requireVerified(actor, 'audit:read');
+    const items = await this.database.db
+      .select({
+        id: teamChatReports.id,
+        team: teams.name,
+        author: users.displayName,
+        body: teamChatMessages.body,
+        createdAt: teamChatReports.createdAt,
+      })
+      .from(teamChatReports)
+      .innerJoin(
+        teamChatMessages,
+        eq(teamChatMessages.id, teamChatReports.messageId),
+      )
+      .innerJoin(teams, eq(teams.id, teamChatMessages.teamId))
+      .innerJoin(users, eq(users.id, teamChatMessages.authorId))
+      .orderBy(desc(teamChatReports.createdAt), desc(teamChatReports.id))
+      .limit(page.limit)
+      .offset(page.offset);
+    return { items };
+  }
   async activity(actor: Principal, page: { limit: number; offset: number }) {
     await this.requireVerified(actor, 'audit:read');
     // Exclude raw before/after payloads, secrets, emails and operational notes.

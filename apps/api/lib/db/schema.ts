@@ -455,6 +455,7 @@ export const teamMembers = pgTable(
       .notNull()
       .references(() => users.id),
     joinedAt: created(),
+    chatReadThrough: integer('chat_read_through').notNull().default(0),
     leftAt: at('left_at'),
     leaveReason: text('leave_reason'),
   },
@@ -2236,4 +2237,50 @@ export const tournamentPrizePayments = pgTable(
       sql`${t.status} in ('waiting','signed','paid','review')`,
     ),
   ],
+);
+
+export const teamChatMessages = pgTable(
+  'team_chat_messages',
+  {
+    id: integer('id').generatedAlwaysAsIdentity().primaryKey(),
+    teamId: uuid('team_id')
+      .notNull()
+      .references(() => teams.id),
+    authorId: uuid('author_id')
+      .notNull()
+      .references(() => users.id),
+    membershipId: uuid('membership_id')
+      .notNull()
+      .references(() => teamMembers.id),
+    clientId: uuid('client_id').notNull(),
+    audience: uuid('audience').array().notNull(),
+    body: text('body').notNull(),
+    createdAt: at('created_at')
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    hiddenBy: uuid('hidden_by').references(() => users.id),
+  },
+  (t) => [
+    unique('team_chat_retry_uq').on(t.membershipId, t.clientId),
+    index('team_chat_history_idx').on(t.teamId, t.id),
+    check(
+      'team_chat_body_ck',
+      sql`length(btrim(${t.body})) between 1 and 2000`,
+    ),
+  ],
+);
+
+export const teamChatReports = pgTable(
+  'team_chat_reports',
+  {
+    id: id(),
+    messageId: integer('message_id')
+      .notNull()
+      .references(() => teamChatMessages.id),
+    reporterId: uuid('reporter_id')
+      .notNull()
+      .references(() => users.id),
+    createdAt: created(),
+  },
+  (t) => [unique('team_chat_report_uq').on(t.messageId, t.reporterId)],
 );

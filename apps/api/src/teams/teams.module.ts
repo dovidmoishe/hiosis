@@ -1,3 +1,4 @@
+import { TeamChatController, TeamChatService } from './team-chat';
 import {
   Body,
   Controller,
@@ -131,8 +132,8 @@ class TeamsController {
 }
 @Module({
   imports: [DatabaseModule, AccessModule, CatalogueModule, EligibilityModule],
-  controllers: [TeamsController],
-  providers: [TeamsService, PrincipalGuard],
+  controllers: [TeamsController, TeamChatController],
+  providers: [TeamChatService, TeamsService, PrincipalGuard],
   exports: [TeamsService],
 })
 export class TeamsModule {}

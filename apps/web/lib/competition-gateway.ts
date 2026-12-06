@@ -54,7 +54,7 @@ export function competitionGateway(
                   : domain === "competitions"
                     ? ["save", "market-settings", "season", "transition", "apply", "admission", ...(process.env.LOCAL_TOURNAMENT_SETUP === "1" ? ["local-setup", "local-fixture"] : [])]
                     : domain === "teams"
-                      ? ["create", "command", "staff-rosters", "substitute"]
+                      ? ["create", "command", "staff-rosters", "substitute", "chat/history", "chat/unread", "chat/send", "chat/action"]
                       : [
                           "history",
                           "policies",

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { TeamChat } from "./team-chat";
 import { RegistryControls } from "./team-history";
 import Link from "next/link";
 import { catalogueRequest, type Title } from "@/lib/catalogue-client";
@@ -392,6 +393,7 @@ export function TeamsWorkspace({ hasSession }: { hasSession: boolean }) {
                 {selected.team.rosterMax} roster slots / minimum{" "}
                 {selected.team.rosterMin}
               </p>
+              {selected.member && <TeamChat key={selected.team.id} teamId={selected.team.id} name={selected.team.name} title={selected.team.gameName}/>}
               <ul className="team-roster">
                 {current.map((m) => (
                   <li key={m.id}>
