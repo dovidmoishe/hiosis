@@ -1,4 +1,5 @@
 // Browser boundary test. Turnkey and Solana requests are intercepted on this page.
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 const requireWeb = createRequire(
@@ -30,6 +31,9 @@ export async function rehearseTicket(context, url, teams) {
           data: Buffer.from([tag]),
         }),
       );
+    let needsVerification = true,
+      preparedTrades = 0,
+      preparedClaims = 0;
     let tx,
       unsigned,
       confirmed = true,
@@ -49,6 +53,7 @@ export async function rehearseTicket(context, url, teams) {
           state: {
             phase: settled ? "settled" : cancelled ? "proposed" : "open",
             distributed: settled,
+            feeBps: 100,
             outcome: cancelled ? "void" : settled ? "yes" : null,
             cutoff: String(Math.floor(Date.now() / 1000) + 900),
             volume: "50000000",
@@ -60,6 +65,7 @@ export async function rehearseTicket(context, url, teams) {
     await page.route("**/api/auth/me", (r) =>
       r.fulfill({
         json: {
+          user: { email: "pilot@example.test" },
           identity: { organisationId: "local-rehearsal" },
           session: { publicKey: browserKey },
           wallet: { state: "ready", accounts: [wallet] },
@@ -68,6 +74,7 @@ export async function rehearseTicket(context, url, teams) {
     );
     await page.route("**/market/quote?*", (r) => r.fulfill({ json: price }));
     await page.route("**/market/transaction", (r) => {
+      preparedTrades++;
       const order = r.request().postDataJSON();
       assert.equal(order.limit, price.tokens);
       tx = makeTx(order.direction === "buy" ? 4 : 5);
@@ -79,6 +86,7 @@ export async function rehearseTicket(context, url, teams) {
       });
     });
     await page.route("**/market/claim", (r) => {
+      preparedClaims++;
       assert.equal(r.request().postDataJSON().walletAccountId, wallet.id);
       tx = makeTx(9);
       unsigned = tx
@@ -107,6 +115,16 @@ export async function rehearseTicket(context, url, teams) {
       });
     });
     await page.route("https://api.turnkey.com/**", async (r) => {
+      if (r.request().url().endsWith("/stamp_login")) {
+        return r.fulfill({
+          json: {
+            activity: {
+              status: "ACTIVITY_STATUS_COMPLETED",
+              result: { stampLoginResult: { session: "test-session" } },
+            },
+          },
+        });
+      }
       const { parameters } = r.request().postDataJSON();
       assert.equal(parameters.type, "TRANSACTION_TYPE_SOLANA");
       assert.equal(parameters.signWith, wallet.address);
@@ -115,6 +133,15 @@ export async function rehearseTicket(context, url, teams) {
         Buffer.from(unsigned, "base64").toString("hex"),
       );
       assert.ok(r.request().headers()["x-stamp"]);
+      if (needsVerification)
+        return r.fulfill({
+          status: 401,
+          json: {
+            code: 16,
+            message: "expired api key",
+            details: [{ turnkeyErrorCode: "API_KEY_EXPIRED" }],
+          },
+        });
       tx.sign(signer);
       signed = tx.serialize();
       signature = bs58.encode(tx.signature);
@@ -155,6 +182,64 @@ export async function rehearseTicket(context, url, teams) {
       else throw new Error(method);
       await r.fulfill({ json: { jsonrpc: "2.0", id, result } });
     });
+    await page.route("**/market/position", (r) => {
+      assert.equal(r.request().postDataJSON().walletAccountId, wallet.id);
+      return r.fulfill({ json: { cash: "45000000", yes: "2000000", no: "0" } });
+    });
+    await page.route("**/api/auth/config", (r) =>
+      r.fulfill({
+        json: {
+          enabled: true,
+          rpId: "localhost",
+          sessionSeconds: 900,
+          network: "devnet",
+        },
+      }),
+    );
+    await page.route("**/api/auth/passkey/resolve", (r) =>
+      r.fulfill({ json: { organisationId: "local-rehearsal" } }),
+    );
+    await page.route("**/api/auth/challenge", (r) =>
+      r.fulfill({
+        json: {
+          challengeId: "test-challenge",
+          message: "renew the test session",
+        },
+      }),
+    );
+    await page.route("**/api/auth/session", (r) => {
+      assert.ok(r.request().postDataJSON().signature);
+      needsVerification = false;
+      return r.fulfill({ json: {} });
+    });
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    const { authenticatorId } = await cdp.send(
+      "WebAuthn.addVirtualAuthenticator",
+      {
+        options: {
+          protocol: "ctap2",
+          transport: "internal",
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      },
+    );
+    await cdp.send("WebAuthn.addCredential", {
+      authenticatorId,
+      credential: {
+        credentialId: randomBytes(24).toString("base64"),
+        isResidentCredential: true,
+        rpId: "localhost",
+        privateKey: generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+          .privateKey.export({ type: "pkcs8", format: "der" })
+          .toString("base64"),
+        userHandle: randomBytes(16).toString("base64"),
+        signCount: 0,
+      },
+    });
     await page.goto(url);
     browserKey = await page.evaluate(async () => {
       const keys = await crypto.subtle.generateKey(
@@ -189,9 +274,36 @@ export async function rehearseTicket(context, url, teams) {
       return pub;
     });
     const ticket = page.getByRole("region", { name: "Fixture market" });
+    await ticket.getByRole("link", { name: "Open trader view" }).click();
+    await ticket.getByText("45 Test USDC", { exact: true }).waitFor();
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 850 });
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        "Trader view overflows at " + width,
+      );
+    }
     await ticket.getByLabel("Spend before fees (Test USDC)").fill("10");
     await ticket.getByRole("button", { name: "Review trade" }).click();
     await ticket.getByText("10.1 Test USDC", { exact: true }).waitFor();
+    assert.equal(broadcasts, 0);
+    await ticket
+      .getByRole("button", { name: "Confirm buy with Turnkey" })
+      .click();
+    await ticket.getByRole("button", { name: "Verify to continue" }).click();
+    await ticket
+      .getByRole("button", { name: "Sign in with a passkey" })
+      .click();
+    await ticket
+      .getByRole("button", { name: "Confirm buy with Turnkey" })
+      .waitFor();
+    assert.equal(
+      await ticket.getByLabel("Spend before fees (Test USDC)").inputValue(),
+      "10",
+    );
+    assert.equal(preparedTrades, 2);
     assert.equal(broadcasts, 0);
     await ticket
       .getByRole("button", { name: "Confirm buy with Turnkey" })
@@ -244,14 +356,36 @@ export async function rehearseTicket(context, url, teams) {
     cancelled = true;
     settled = false;
     await page.reload();
-    await ticket.getByText("Match cancelled. Refunds open after settlement review.").waitFor();
-    assert.equal(await ticket.getByRole("button", { name: "Claim refund" }).count(), 0);
+    await ticket
+      .getByText("Match cancelled. Refunds open after settlement review.")
+      .waitFor();
+    assert.equal(
+      await ticket.getByRole("button", { name: "Claim refund" }).count(),
+      0,
+    );
     settled = true;
     await page.reload();
     await ticket.getByRole("button", { name: "Claim refund" }).click();
-    assert.equal(await ticket.getByRole("button", { name: "Claim team share" }).count(), 0);
+    assert.equal(
+      await ticket.getByRole("button", { name: "Claim team share" }).count(),
+      0,
+    );
     await ticket.getByText("You receive 0.964545 Test USDC.").waitFor();
-    await ticket.getByRole("button", { name: "Confirm claim with Turnkey" }).click();
+    needsVerification = true;
+    const beforeRenewal = preparedClaims;
+    await ticket
+      .getByRole("button", { name: "Confirm claim with Turnkey" })
+      .click();
+    await ticket.getByRole("button", { name: "Verify to continue" }).click();
+    await ticket
+      .getByRole("button", { name: "Sign in with a passkey" })
+      .click();
+    await ticket.getByText("You receive 0.964545 Test USDC.").waitFor();
+    assert.equal(preparedClaims, beforeRenewal + 1);
+    assert.equal(broadcasts, 4);
+    await ticket
+      .getByRole("button", { name: "Confirm claim with Turnkey" })
+      .click();
     await ticket.getByText("Claim confirmed.", { exact: true }).waitFor();
     const receipt = ticket.getByRole("link", { name: "View transaction" });
     const confirmedReceipt = await receipt.getAttribute("href");

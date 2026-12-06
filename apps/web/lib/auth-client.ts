@@ -100,13 +100,23 @@ export function authMessage(error: unknown) {
   return 'Unable to complete secure sign-in. Please try again.';
 }
 
+export class WalletVerificationRequired extends Error {}
+
 export async function signMarketTrade(account: Account, walletId: string, unsigned: string) {
   const wallet=account.wallet.accounts.find(w=>w.id===walletId && w.network==='devnet');
   if(!wallet || account.wallet.state!=='ready') throw new Error('A ready Devnet wallet is required.');
   const {client,publicKey}=await keyClient(account.identity.organisationId);
-  if(publicKey!==account.session.publicKey)throw new Error('Sign in again to approve this trade.');
+  if(publicKey!==account.session.publicKey)throw new WalletVerificationRequired();
   const hex=Array.from(atob(unsigned),c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('');
-  const {activity,signedTransaction}=await client.signTransaction({organizationId:account.identity.organisationId,signWith:wallet.address,unsignedTransaction:hex,type:'TRANSACTION_TYPE_SOLANA'});
-  if(activity.status!=='ACTIVITY_STATUS_COMPLETED'||!signedTransaction)throw new Error('Turnkey did not approve the transaction.');
-  return signedTransaction;
+  try {
+    const {activity,signedTransaction}=await client.signTransaction({organizationId:account.identity.organisationId,signWith:wallet.address,unsignedTransaction:hex,type:'TRANSACTION_TYPE_SOLANA'});
+    if(activity.status!=='ACTIVITY_STATUS_COMPLETED'||!signedTransaction)throw new Error('Turnkey did not approve the transaction.');
+    return signedTransaction;
+  } catch (error) {
+    if (error instanceof Error && (
+      ('details' in error && Array.isArray(error.details) && error.details.some(detail => detail?.turnkeyErrorCode === 'API_KEY_EXPIRED')) ||
+      /\bAPI_KEY_EXPIRED\b|\bexpired api key\b/i.test(error.message)
+    )) throw new WalletVerificationRequired();
+    throw error;
+  }
 }

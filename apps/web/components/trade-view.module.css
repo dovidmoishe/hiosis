@@ -1,0 +1,124 @@
+.deskLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  color: #91222e;
+  font-weight: 650;
+}
+.overview,
+.panel {
+  border: 1px solid #dec5c4;
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+.overview {
+  margin-block: 1rem;
+  overflow: hidden;
+}
+.odds {
+  background: #48121d;
+  color: #fff4f1;
+  padding: clamp(18px, 3vw, 32px);
+}
+.outcomes,
+.stats,
+.workspace {
+  display: grid;
+  gap: 16px;
+}
+.outcomes {
+  grid-template-columns: 1fr 1fr;
+}
+.outcomes > div:last-child {
+  text-align: right;
+}
+.outcomes small {
+  display: block;
+  color: #ffdbd7;
+  font-weight: 600;
+}
+.outcomes strong {
+  font-size: clamp(1.8rem, 4vw, 3.3rem);
+  line-height: 1.2;
+  letter-spacing: -0.045em;
+}
+.track {
+  height: 7px;
+  margin-top: 16px;
+  border-radius: 8px;
+  background: #ffe4e1;
+  overflow: hidden;
+}
+.track i {
+  display: block;
+  height: 100%;
+  background: #ed8680;
+}
+.stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+  margin: 0;
+  padding: 16px 20px;
+  background: #fff8f6;
+}
+.stats dt,
+.holdings dt {
+  color: #70494b;
+  font-size: 0.84rem;
+}
+.stats dd,
+.holdings dd {
+  margin: 4px 0 0;
+  font-weight: 650;
+}
+.workspace {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: start;
+}
+.panel {
+  padding: clamp(16px, 2.5vw, 26px);
+  background: #fffaf8;
+  min-width: 0;
+}
+.panel h3 {
+  margin: 0 0 14px;
+  font-size: 1.25rem;
+}
+.panel fieldset {
+  margin-bottom: 0;
+}
+.panel :global(.auth-layout) {
+  display: block;
+  min-height: 0;
+  padding: 0;
+}
+.panel :global(.auth-card) {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  border: 0;
+  background: transparent;
+}
+.holdings {
+  margin: 0;
+}
+.holdings div {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-bottom: 1px solid #ead7d5;
+}
+.holdings div:last-child {
+  border: 0;
+}
+.holdings dd {
+  text-align: right;
+}
+@media (max-width: 760px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

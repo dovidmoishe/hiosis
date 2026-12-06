@@ -1,9 +1,23 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { authRequest, AuthError, type Account } from "@/lib/auth-client";
+import {
+  authRequest,
+  AuthError,
+  WalletVerificationRequired,
+  type Account,
+} from "@/lib/auth-client";
 import type { PublicSlot } from "@/lib/public-types";
 import type { PendingTrade } from "@/lib/market-wallet";
+
+import { AuthForm } from "./auth-form";
+import styles from "./trade-view.module.css";
+import {
+  MarketOverview,
+  WalletPosition,
+  format,
+  type Position,
+} from "./trader-panels";
 
 type Market = {
   teams: string[];
@@ -17,6 +31,7 @@ type Market = {
     distributed?: boolean;
     outcome: "yes" | "no" | "void" | null;
     volume: string;
+    feeBps: number;
     reserves: [string, string];
     cutoff: string;
   };
@@ -37,11 +52,6 @@ type Review = Omit<Prepared, "price"> & {
   expires: number;
 };
 const unit = 1000000n;
-function format(raw: string) {
-  const n = BigInt(raw),
-    fraction = (n % unit).toString().padStart(6, "0").replace(/0+$/, "");
-  return (n / unit).toLocaleString("en-US") + (fraction ? "." + fraction : "");
-}
 async function request<T>(url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, {
     method: body ? "POST" : "GET",
@@ -64,10 +74,12 @@ export function FixtureMarket({
   id,
   slots,
   preMatch,
+  desk = false,
 }: {
   id: string;
   slots: PublicSlot[];
   preMatch: boolean;
+  desk?: boolean;
 }) {
   const base = "/api/matches/" + id + "/market",
     storage = "fixture-trade:" + id;
@@ -79,7 +91,15 @@ export function FixtureMarket({
   const [review, setReview] = useState<Review | null>(null),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
-    [login, setLogin] = useState(false);
+    [verification, setVerification] = useState<{
+      step: "needed" | "active";
+      wasClaim: boolean;
+      teamShare: boolean;
+      wallet?: string;
+      email?: string;
+    } | null>(null);
+  const [position, setPosition] = useState<Position>(null);
+  const [loadStatus, setLoadStatus] = useState("loading");
   const [pending, setPending] = useState<PendingTrade | null>(null),
     [signature, setSignature] = useState(""),
     [refresh, setRefresh] = useState(0);
@@ -92,9 +112,17 @@ export function FixtureMarket({
         if (active) {
           setNow(Date.now());
           setMarket(m);
+          setLoadStatus("ready");
         }
-      } catch {
-        if (active) setMarket(null);
+      } catch (error) {
+        if (active) {
+          setMarket(null);
+          setLoadStatus(
+            error instanceof AuthError && error.status === 404
+              ? "missing"
+              : "error",
+          );
+        }
       }
     };
     void load();
@@ -173,24 +201,80 @@ export function FixtureMarket({
     market.acceptingTrades &&
     state.phase === "open" &&
     Number(state.cutoff) * 1000 > now;
+  const hasMarket = !!state;
+  useEffect(() => {
+    if (!desk || !hasMarket) return;
+    let active = true;
+    let reading = false;
+    async function load() {
+      if (reading) return;
+      reading = true;
+      try {
+        const account = await authRequest<Account>("me");
+        const wallet = account.wallet.accounts.find(
+          (w) => w.network === "devnet",
+        );
+        const value =
+          wallet && account.wallet.state === "ready"
+            ? await request<{ cash: string; yes: string; no: string }>(
+                base + "/position",
+                { walletAccountId: wallet.id },
+              )
+            : "error";
+        if (active) setPosition(value);
+      } catch (error) {
+        if (active)
+          setPosition(
+            error instanceof AuthError && error.status === 401
+              ? "guest"
+              : "error",
+          );
+      } finally {
+        reading = false;
+      }
+    }
+    void load();
+    const timer = setInterval(load, 15000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [base, desk, hasMarket, refresh]);
   const claimable = state?.phase === "settled" && !!state.outcome;
   const voided = claimable && state.outcome === "void";
   const cancellationPending = market?.matchState === "cancelled" && !claimable;
   function reset() {
     setReview(null);
     setMessage("");
-    setLogin(false);
+    setVerification(null);
     setSignature("");
   }
-  async function act(teamShare = false) {
-    if (working.current || pending || (!open && !claimable) || !state) return;
+  async function act(
+    teamShare = false,
+    verified?: { wallet?: string; wasClaim: boolean },
+  ) {
+    if (working.current || pending) return;
+    if (
+      (!open && !claimable) ||
+      !state ||
+      (verified && verified.wasClaim !== claimable)
+    ) {
+      setVerification(null);
+      setMessage("Market status changed. Check the fixture before continuing.");
+      return;
+    }
     working.current = true;
     setBusy(true);
     setMessage("");
-    setLogin(false);
+    setVerification(null);
     let broadcast = false;
     try {
-      if (review && !!review.teamShare === teamShare) {
+      if (
+        !verified &&
+        review &&
+        !!review.teamShare === teamShare &&
+        !!review.claimAmount === claimable
+      ) {
         if (Date.now() >= review.expires * 1000)
           throw new Error("Quote expired. Review a new quote.");
         setReview(null);
@@ -216,6 +300,10 @@ export function FixtureMarket({
         if (!wallet || account.wallet.state !== "ready")
           throw new Error(
             "A ready Devnet wallet is required. Check your account.",
+          );
+        if (verified?.wallet && wallet.address !== verified.wallet)
+          throw new Error(
+            "You verified a different wallet. Review the ticket again.",
           );
         if (claimable) {
           const claim = await request<
@@ -269,7 +357,19 @@ export function FixtureMarket({
       if (!broadcast) {
         setReview(null);
         setMessage(e instanceof Error ? e.message : "Trade unavailable.");
-        setLogin(e instanceof AuthError && e.status === 401);
+        if (
+          e instanceof WalletVerificationRequired ||
+          (e instanceof AuthError && e.status === 401)
+        ) {
+          setVerification({
+            step: "needed",
+            teamShare,
+            wasClaim: claimable,
+            wallet: review?.wallet.address ?? verified?.wallet,
+            email: review?.account.user?.email,
+          });
+          setMessage("Verify your wallet to review a fresh quote.");
+        }
       }
     } finally {
       working.current = false;
@@ -284,24 +384,63 @@ export function FixtureMarket({
     !message &&
     !signature
   )
-    return null;
-  const selected =
-    slots.find((s) => s.teamId === market?.teams[side])?.name ??
-    (side ? "NO" : "YES");
+    return desk ? (
+      <p role="status">
+        {loadStatus === "loading"
+          ? "Loading market…"
+          : loadStatus === "error"
+            ? "Market data is temporarily unavailable. Retrying…"
+            : "This fixture has no market yet."}
+      </p>
+    ) : null;
+  const names = [0, 1].map(
+    (i) =>
+      slots.find((slot) => slot.teamId === market?.teams[i])?.name ??
+      (i ? "NO" : "YES"),
+  );
+  const selected = names[side];
   const reserves = state?.reserves.map(BigInt) ?? [1n, 1n],
     total = reserves[0] + reserves[1];
-  const yes = Number((reserves[1] * 1000n + total / 2n) / total) / 10;
+  const yes =
+    total > 0n ? Number((reserves[1] * 1000n + total / 2n) / total) / 10 : null;
+  const odds =
+    yes === null
+      ? ["—", "—"]
+      : [yes + "%", Number((100 - yes).toFixed(1)) + "%"];
   return (
     <section
       className="fixture-market public-detail-section"
       aria-label="Fixture market"
     >
       <div className="public-section-heading">
-        <h2>Fixture market</h2>
+        <h2>{desk ? "Market overview" : "Fixture market"}</h2>
         <span>Devnet · Test USDC</span>
       </div>
-      {market?.opening && <p role="status">{market.opening.message}{market.opening.message === "Scheduled to open" && <> · <time dateTime={market.opening.opensAt}>{new Date(market.opening.opensAt).toLocaleString()}</time></>}</p>}
-      {market?.scheduleReview && state && <p role="status">Fixture rescheduled. Market cutoff under review · {new Date(Number(state.cutoff) * 1000).toLocaleString()}</p>}
+      {!desk && state && (
+        <Link className={styles.deskLink} href={`/matches/${id}/trade`}>
+          Open trader view <span aria-hidden="true">↗</span>
+        </Link>
+      )}
+      {market?.opening && (
+        <p role="status">
+          {market.opening.message}
+          {market.opening.message === "Scheduled to open" && (
+            <>
+              {" "}
+              ·{" "}
+              <time dateTime={market.opening.opensAt}>
+                {new Date(market.opening.opensAt).toLocaleString()}
+              </time>
+            </>
+          )}
+        </p>
+      )}
+      {market?.scheduleReview && state && (
+        <p role="status">
+          Fixture rescheduled. Market cutoff under review ·{" "}
+          {new Date(Number(state.cutoff) * 1000).toLocaleString()}
+        </p>
+      )}
       {!voided && !cancellationPending && market?.lineups?.some(Boolean) && (
         <details>
           <summary>Team fee split</summary>
@@ -327,151 +466,208 @@ export function FixtureMarket({
       )}
       {state && (
         <>
-          <p className="market-volume">
-            Volume {format(state.volume)} Test USDC
-          </p>
-          <fieldset disabled={busy || !!pending} className="market-fields">
-            <legend className="sr-only">Trade outcome tokens</legend>
-            {!claimable && !cancellationPending && (
-              <div className="market-options">
-                {[0, 1].map((i) => (
-                  <button
-                    type="button"
-                    key={i}
-                    aria-pressed={side === i}
-                    onClick={() => {
-                      reset();
-                      setSide(i);
-                    }}
-                  >
-                    {slots.find((s) => s.teamId === market?.teams[i])?.name ??
-                      (i ? "NO" : "YES")}{" "}
-                    <strong>{Number((i ? 100 - yes : yes).toFixed(1))}%</strong>
-                  </button>
-                ))}
-              </div>
-            )}
-            {open ? (
-              <>
-                <div className="market-options market-direction">
-                  {(["buy", "sell"] as const).map((d) => (
-                    <button
-                      type="button"
-                      key={d}
-                      aria-pressed={direction === d}
-                      onClick={() => {
-                        reset();
-                        setDirection(d);
-                      }}
-                    >
-                      {d === "buy" ? "Buy" : "Sell"}
-                    </button>
-                  ))}
-                </div>
-                <label>
-                  {direction === "buy"
-                    ? "Spend before fees"
-                    : "Sell for, before fees"}{" "}
-                  (Test USDC)
-                  <input
-                    inputMode="decimal"
-                    value={amount}
-                    placeholder="0.00"
-                    maxLength={21}
-                    onChange={(e) => {
-                      reset();
-                      setAmount(e.target.value);
-                    }}
-                  />
-                </label>
-                {review?.price && (
-                  <dl className="market-summary">
-                    <div>
-                      <dt>
-                        {selected} tokens{" "}
-                        {direction === "buy"
-                          ? "received (minimum)"
-                          : "sold (maximum)"}
-                      </dt>
-                      <dd>{format(review.limit)}</dd>
-                    </div>
-                    <div>
-                      <dt>Trading fee</dt>
-                      <dd>{format(review.price.fee)} Test USDC</dd>
-                    </div>
-                    <div>
-                      <dt>
-                        {direction === "buy" ? "Total cost" : "You receive"}
-                      </dt>
-                      <dd>{format(review.price.cash)} Test USDC</dd>
-                    </div>
-                  </dl>
-                )}
-                <button
-                  className="button"
-                  disabled={!amount || !!pending || busy}
-                  type="button"
-                  onClick={() => void act()}
+          {desk && (
+            <MarketOverview
+              names={names}
+              odds={odds}
+              status={claimable ? state.outcome : null}
+              yes={yes}
+              volume={format(state.volume)}
+              feeBps={state.feeBps}
+              cutoff={state.cutoff}
+            />
+          )}
+          {!desk && (
+            <p className="market-volume">
+              Volume {format(state.volume)} Test USDC
+            </p>
+          )}
+          <div className={desk ? styles.workspace : undefined}>
+            <div className={desk ? styles.panel : undefined}>
+              {desk && <h3>Trade ticket</h3>}
+              {verification?.step === "active" ? (
+                <AuthForm
+                  walletVerification={{
+                    email: verification.email,
+                    onCancel: reset,
+                    onVerified: () => {
+                      setRefresh((n) => n + 1);
+                      void act(verification.teamShare, verification);
+                    },
+                  }}
+                />
+              ) : (
+                <fieldset
+                  disabled={busy || !!pending || !!verification}
+                  className="market-fields"
                 >
-                  {busy
-                    ? "Processing…"
-                    : review
-                      ? "Confirm " + direction + " with Turnkey"
-                      : "Review trade"}
-                </button>
-              </>
-            ) : claimable ? (
-              <>
-                <p>
-                  {voided
-                    ? "Match cancelled. Each YES or NO token redeems for 0.5 Test USDC. You can also reclaim your trading fees."
-                    : `${slots.find((s) => s.teamId === market?.teams[state.outcome === "yes" ? 0 : 1])?.name ?? (state.outcome === "yes" ? "YES" : "NO")} won.`}
-                </p>
-                {review?.claimAmount && (
-                  <p>You receive {format(review.claimAmount)} Test USDC.</p>
-                )}
-                <button
-                  className="button"
-                  type="button"
-                  disabled={busy || !!pending}
-                  onClick={() => void act()}
-                >
-                  {busy
-                    ? "Processing…"
-                    : review?.claimAmount && !review.teamShare
-                      ? "Confirm claim with Turnkey"
-                      : voided
-                        ? "Claim refund"
-                        : "Claim"}
-                </button>
-                {!voided &&
-                  state.distributed &&
-                  market?.lineups?.[state.outcome === "yes" ? 0 : 1]
-                    ?.length && (
-                    <button
-                      className="button secondary"
-                      type="button"
-                      disabled={busy || !!pending}
-                      onClick={() => void act(true)}
-                    >
-                      {review?.teamShare
-                        ? "Confirm team share with Turnkey"
-                        : "Claim team share"}
-                    </button>
+                  <legend className="sr-only">Trade outcome tokens</legend>
+                  {!claimable && !cancellationPending && (
+                    <div className="market-options">
+                      {[0, 1].map((i) => (
+                        <button
+                          type="button"
+                          key={i}
+                          aria-pressed={side === i}
+                          onClick={() => {
+                            reset();
+                            setSide(i);
+                          }}
+                        >
+                          {names[i]} <strong>{odds[i]}</strong>
+                        </button>
+                      ))}
+                    </div>
                   )}
-              </>
-            ) : cancellationPending ? (
-              <p>Match cancelled. Refunds open after settlement review.</p>
-            ) : (
-              <p>
-                Trading{" "}
-                {state.phase === "open"
-                  ? "closed"
-                  : state.phase.replace("_", " ")}
-                .
-              </p>
+                  {open ? (
+                    <>
+                      <div className="market-options market-direction">
+                        {(["buy", "sell"] as const).map((d) => (
+                          <button
+                            type="button"
+                            key={d}
+                            aria-pressed={direction === d}
+                            onClick={() => {
+                              reset();
+                              setDirection(d);
+                            }}
+                          >
+                            {d === "buy" ? "Buy" : "Sell"}
+                          </button>
+                        ))}
+                      </div>
+                      <label>
+                        {direction === "buy"
+                          ? "Spend before fees"
+                          : "Sell for, before fees"}{" "}
+                        (Test USDC)
+                        <input
+                          inputMode="decimal"
+                          value={amount}
+                          placeholder="0.00"
+                          maxLength={21}
+                          onChange={(e) => {
+                            reset();
+                            setAmount(e.target.value);
+                          }}
+                        />
+                      </label>
+                      {review?.price && (
+                        <dl className="market-summary">
+                          <div>
+                            <dt>
+                              {selected} tokens{" "}
+                              {direction === "buy"
+                                ? "received (minimum)"
+                                : "sold (maximum)"}
+                            </dt>
+                            <dd>{format(review.limit)}</dd>
+                          </div>
+                          <div>
+                            <dt>Trading fee</dt>
+                            <dd>{format(review.price.fee)} Test USDC</dd>
+                          </div>
+                          <div>
+                            <dt>
+                              {direction === "buy"
+                                ? "Total cost"
+                                : "You receive"}
+                            </dt>
+                            <dd>{format(review.price.cash)} Test USDC</dd>
+                          </div>
+                        </dl>
+                      )}
+                      <button
+                        className="button"
+                        disabled={!amount || !!pending || busy}
+                        type="button"
+                        onClick={() => void act()}
+                      >
+                        {busy
+                          ? "Processing…"
+                          : review
+                            ? "Confirm " + direction + " with Turnkey"
+                            : "Review trade"}
+                      </button>
+                    </>
+                  ) : claimable ? (
+                    <>
+                      <p>
+                        {voided
+                          ? "Match cancelled. Each YES or NO token redeems for 0.5 Test USDC. You can also reclaim your trading fees."
+                          : `${slots.find((s) => s.teamId === market?.teams[state.outcome === "yes" ? 0 : 1])?.name ?? (state.outcome === "yes" ? "YES" : "NO")} won.`}
+                      </p>
+                      {review?.claimAmount && (
+                        <p>
+                          You receive {format(review.claimAmount)} Test USDC.
+                        </p>
+                      )}
+                      <button
+                        className="button"
+                        type="button"
+                        disabled={busy || !!pending}
+                        onClick={() => void act()}
+                      >
+                        {busy
+                          ? "Processing…"
+                          : review?.claimAmount && !review.teamShare
+                            ? "Confirm claim with Turnkey"
+                            : voided
+                              ? "Claim refund"
+                              : "Claim"}
+                      </button>
+                      {!voided &&
+                        state.distributed &&
+                        market?.lineups?.[state.outcome === "yes" ? 0 : 1]
+                          ?.length && (
+                          <button
+                            className="button secondary"
+                            type="button"
+                            disabled={busy || !!pending}
+                            onClick={() => void act(true)}
+                          >
+                            {review?.teamShare
+                              ? "Confirm team share with Turnkey"
+                              : "Claim team share"}
+                          </button>
+                        )}
+                    </>
+                  ) : cancellationPending ? (
+                    <p>
+                      Match cancelled. Refunds open after settlement review.
+                    </p>
+                  ) : (
+                    <p>
+                      Trading{" "}
+                      {state.phase === "open"
+                        ? "closed"
+                        : state.phase.replace("_", " ")}
+                      .
+                    </p>
+                  )}
+                </fieldset>
+              )}
+              {verification?.step === "needed" && (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() =>
+                    setVerification({ ...verification, step: "active" })
+                  }
+                >
+                  Verify to continue
+                </button>
+              )}
+            </div>
+            {desk && (
+              <WalletPosition
+                names={names}
+                position={position}
+                onVerified={() => setRefresh((n) => n + 1)}
+                ticketBusy={!!verification || !!review || busy || !!pending}
+              />
             )}
-          </fieldset>
+          </div>
         </>
       )}
       <div role="status">
@@ -487,11 +683,6 @@ export function FixtureMarket({
         >
           View transaction
         </a>
-      )}
-      {login && (
-        <Link href="/sign-in">
-          {claimable ? "Sign in to claim" : "Sign in to trade"}
-        </Link>
       )}
     </section>
   );
