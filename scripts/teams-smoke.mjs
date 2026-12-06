@@ -222,7 +222,7 @@ try {
     .getByRole("button", { name: "Publish requirements", exact: true })
     .click();
   await staffPage
-    .getByText("Requirements published as a new version.", { exact: true })
+    .getByText("Requirements published as revision 1.", { exact: true })
     .waitFor();
   const policies = await (
     await publicContext.request.get(
@@ -232,12 +232,16 @@ try {
   const prep = policies.items[0];
   assert.equal(prep.revision, 1);
   await ownerPage.goto(`${origin}/teams`);
+  const createTeam = ownerPage.getByRole("button", { name: "Create a team", exact: true });
+  const dialog = ownerPage.getByRole("dialog", { name: "Create a team", exact: true });
+  await createTeam.click();
+  await dialog.waitFor();
+  await ownerPage.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.ok(await createTeam.evaluate((button) => document.activeElement === button));
+  await createTeam.click();
   await ownerPage
-    .locator("summary")
-    .filter({ hasText: "Create a team" })
-    .click();
-  await ownerPage
-    .getByLabel("Team title", { exact: true })
+    .getByLabel("Game", { exact: true })
     .selectOption(game.id);
   await ownerPage
     .getByLabel("Team name", { exact: true })
@@ -289,6 +293,7 @@ try {
   await ownerPage
     .getByRole("button", { name: "Offer ownership", exact: true })
     .click();
+  await ownerPage.getByRole("button", {name:"Cancel ownership offer", exact:true}).waitFor();
   await memberPage.reload();
   await memberPage
     .locator("summary")
@@ -340,6 +345,11 @@ try {
     .click();
   await publicPage.goto(`${origin}/teams/${team.id}`);
   await publicPage.getByText("Team captain /", { exact: false }).waitFor();
+  const membershipLink = publicPage.getByRole("link", {name: "Sign in to request membership"});
+  const destination = new URL(await membershipLink.getAttribute("href"), origin);
+  assert.equal(destination.pathname, "/sign-in");
+  assert.equal(destination.searchParams.get("next"), `/teams/${team.id}`);
+
   assert.ok(
     !(await publicPage.locator("main").innerText()).includes(owner.user.email),
   );
@@ -467,7 +477,7 @@ try {
     .where(eq(schema.authSessions.id, member.session.id));
   await memberPage.reload();
   await memberPage
-    .getByRole("heading", { name: "Your teams.", exact: true })
+    .getByRole("heading", { name: "Your teams", exact: true })
     .waitFor({ state: "hidden" });
   assert.equal(
     (await contexts[2].request.get(`${origin}/api/teams/workspace`)).status(),

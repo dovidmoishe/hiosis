@@ -484,6 +484,11 @@ try {
     await audience.getByText("PRIVATE17-UNPUBLISHED", { exact: true }).count(),
     0,
   );
+  await audience.setViewportSize({width:390,height:844});
+  assert.equal(await audience.getByLabel("Organiser category").isVisible(), false);
+  await audience.getByRole("button",{name:"Filters",exact:true}).click();
+  assert.equal(await audience.getByLabel("Organiser category").isVisible(), true);
+  await audience.setViewportSize({width:1440,height:1000});
   await audience.goto(origin);
   await audience
     .getByRole("heading", { name: "Browser championship", exact: true })

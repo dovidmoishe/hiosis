@@ -124,11 +124,16 @@ try{
     for(const [route,heading] of [['','Control room.'],['/staff','Staff access.'],['/activity','Activity.']]){
       await page.goto(`${origin}/admin${route}`);await page.getByRole('heading',{name:heading,exact:true}).waitFor();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${width}px ${route} overflows`);
+      if (route === '/staff' && width <= 390) {
+        const grants = page.getByRole('region',{name:'Staff permission records'});
+        assert.ok(await grants.evaluate(el=>el.scrollWidth<=el.clientWidth),'Grant actions require horizontal scrolling');
+      }
     }
   }
-  await page.setViewportSize({width:390,height:844});await page.goto(`${origin}/admin`);await page.getByRole('heading',{name:'Control room.',exact:true}).waitFor();
+  await page.setViewportSize({width:390,height:844});await page.goto(`${origin}/admin`);await page.getByRole('button',{name:'Staff menu'}).click();await page.getByRole('navigation',{name:'Administration'}).waitFor();await page.getByRole('button',{name:'Close menu'}).click();await page.getByRole('heading',{name:'Control room.',exact:true}).waitFor();
   await page.screenshot({path:`${root}.local/verification/admin-mobile.png`,fullPage:true});
   await page.goto(`${origin}/admin/governance`);await page.getByRole('heading',{name:'Governance.',exact:true}).waitFor();
+  await page.getByText('Create an organisation',{exact:true}).click();
   const createForm=page.getByRole('button',{name:'Create organisation',exact:true}).locator('..');
   await createForm.getByLabel('Name',{exact:true}).fill('Governance UI test');await createForm.getByLabel('Public slug').fill('governance-ui-test');await createForm.getByLabel('Owner').selectOption('00000000-0000-4000-8000-000000000004');await createForm.getByLabel('Reason').fill('Create reviewed organisation');await createForm.getByRole('button').click();
   await page.getByLabel('Organisation',{exact:true}).selectOption('00000000-0000-4000-8000-000000000040');
@@ -140,6 +145,7 @@ try{
   await page.getByLabel('Tournament',{exact:true}).selectOption('00000000-0000-4000-8000-000000000050');
   const eventPanel=page.getByRole('heading',{name:'Tournament staff',exact:true}).locator('..');const eventLookup=eventPanel.getByRole('button',{name:'Find account',exact:true}).locator('..');await eventLookup.getByLabel('Staff email').fill('reviewer@example.com');await eventLookup.getByRole('button').click();
   const matchForm=page.getByRole('button',{name:'Save match assignment'}).locator('..');await matchForm.getByLabel('Match',{exact:true}).selectOption('00000000-0000-4000-8000-000000000051');await matchForm.getByLabel('Staff account').selectOption('00000000-0000-4000-8000-000000000004');await matchForm.getByLabel('Role',{exact:true}).selectOption('verify');await matchForm.getByLabel('Reason').fill('Assign independent reviewer');await matchForm.getByRole('button').click();
+  await page.getByText('Recovery reviews',{exact:true}).click();
   const reviewForm=page.getByRole('button',{name:'Record review',exact:true}).locator('..');await reviewForm.getByLabel('Reason').fill('Identity reviewed independently');await reviewForm.getByRole('button').click();await page.getByRole('heading',{name:'Recovery requester / approved'}).waitFor();
   for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Governance ${width}px overflow`);}
   await page.screenshot({path:`${root}.local/verification/governance-desktop.png`,fullPage:true});

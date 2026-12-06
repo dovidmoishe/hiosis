@@ -50,7 +50,7 @@ try{
   for(const route of ['/competitions','/dashboard','/teams','/organiser','/admin','/sign-in']){
     const response=await page.goto(`http://127.0.0.1:3100${route}`);assert.equal(response.status(),200);assert.equal(await page.locator('h1').count(),1);
   }
-  const missing=await page.goto('http://127.0.0.1:3100/not-a-real-route');assert.equal(missing.status(),404);
+  const missing=await page.goto('http://127.0.0.1:3100/not-a-real-route');assert.equal(missing.status(),404);await page.getByRole("heading",{level:1,name:"Page not found."}).waitFor();
   await page.setViewportSize({width:390,height:844});await page.goto('http://127.0.0.1:3100');
   await page.getByRole('heading',{name:'Arena',exact:true}).waitFor();
   await page.locator('.arena-empty, .public-event-grid').first().waitFor();
@@ -58,6 +58,13 @@ try{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'Mobile layout overflows horizontally');
   for(const link of await page.locator('a').all())if(await link.isVisible())assert.ok((await link.textContent())?.trim() || await link.getAttribute('aria-label'),'A visible link has no accessible name');
   await page.screenshot({path:`${root}.local/verification/mobile.png`,fullPage:true});
+  await page.getByRole('button',{name:'Menu',exact:true}).click();
+  await page.getByRole('navigation',{name:'Primary'}).getByRole('link',{name:'Inbox'}).click();
+  await page.getByRole('heading',{name:'Sign in to continue'}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Menu',exact:true}).getAttribute('aria-expanded'),'false');
+  await page.getByRole('link',{name:'Sign in',exact:true}).click();
+  await page.waitForURL(url=>url.pathname==='/sign-in' && url.searchParams.get('next')==='/notifications');
+  await page.goto('http://127.0.0.1:3100');
   const denied=await fetch('http://127.0.0.1:3101/api/v1/media/00000000-0000-4000-8000-000000000001');assert.equal(denied.status,401);
   const stopped=new Promise(resolve=>apiChild.once('exit',resolve));apiChild.kill('SIGTERM');await stopped;
   await page.reload();await page.getByText('Updates temporarily unavailable',{exact:true}).waitFor();

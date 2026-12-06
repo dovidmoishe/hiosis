@@ -88,7 +88,12 @@ try {
   assert.ok(cookie.expires > Date.now() / 1000 + 300 * 86400);
   assert.equal(cookie.httpOnly, true); assert.equal(cookie.secure, true); assert.equal(cookie.sameSite, 'Strict');
   assert.ok(!(await page.evaluate(() => document.cookie)).includes(token));
-  await page.goto(`${origin}/sign-in`); await page.waitForURL(`${origin}/dashboard`); await page.getByRole('heading', { name: 'Your account.' }).waitFor();
+  await page.goto(`${origin}/sign-in?next=/notifications`);
+  await page.waitForURL(`${origin}/notifications`);
+  const teamPath = '/teams/00000000-0000-4000-8000-000000000123';
+  await page.goto(`${origin}/sign-in?next=${encodeURIComponent(teamPath)}`);
+  await page.waitForURL(origin + teamPath);
+  await page.goto(`${origin}/sign-in?next=https://example.invalid`); await page.waitForURL(`${origin}/dashboard`); await page.getByRole('heading', { name: 'Your account.' }).waitFor();
   await page.clock.install();
   await page.clock.fastForward(16 * 60_000);
   await page.getByRole('heading', { name: 'Your account.' }).waitFor();
