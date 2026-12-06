@@ -114,8 +114,16 @@ export async function rehearseTicket(context, url, teams) {
         },
       });
     });
+    let rejectFirstPasskey = true;
     await page.route("https://api.turnkey.com/**", async (r) => {
       if (r.request().url().endsWith("/stamp_login")) {
+        if (rejectFirstPasskey) {
+          rejectFirstPasskey = false;
+          return r.fulfill({ status: 401, json: {
+            code: 16, message: "no user credentials found in organization with that public key",
+            details: [{ turnkeyErrorCode: "PUBLIC_KEY_NOT_FOUND" }],
+          } });
+        }
         return r.fulfill({
           json: {
             activity: {
@@ -293,6 +301,12 @@ export async function rehearseTicket(context, url, teams) {
       .getByRole("button", { name: "Confirm buy with Turnkey" })
       .click();
     await ticket.getByRole("button", { name: "Verify to continue" }).click();
+    await ticket
+      .getByRole("button", { name: "Sign in with a passkey" })
+      .click();
+    await ticket.getByText("Turnkey could not verify this browser credential. Continue with your account email to sign in again.").waitFor();
+    assert.equal(await ticket.getByRole("button", { name: "Continue with email" }).isEnabled(), true);
+    assert.equal(broadcasts, 0);
     await ticket
       .getByRole("button", { name: "Sign in with a passkey" })
       .click();

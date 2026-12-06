@@ -95,6 +95,7 @@ export async function logout(all = false) {
   await client.clear();
 }
 export function authMessage(error: unknown) {
+  if (signingCredentialUnavailable(error)) return 'Turnkey could not verify this browser credential. Continue with your account email to sign in again.';
   if (error instanceof AuthError) return error.message;
   if (error instanceof DOMException && ['NotAllowedError', 'AbortError'].includes(error.name)) return 'Passkey request cancelled or timed out. Try again or continue with email.';
   return 'Unable to complete secure sign-in. Please try again.';
