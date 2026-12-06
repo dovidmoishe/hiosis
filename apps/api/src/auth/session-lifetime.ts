@@ -1,9 +1,7 @@
 import { sql, type SQLWrapper } from 'drizzle-orm';
 
 export function persistentLocalSignIn(env = process.env) {
-  return (
-    env.NODE_ENV === 'development' && env.LOCAL_PERSISTENT_SIGN_IN === '1'
-  );
+  return env.NODE_ENV === 'development' && env.LOCAL_PERSISTENT_SIGN_IN === '1';
 }
 
 // Only the local launcher accepts sessions issued without an expiry.

@@ -652,19 +652,32 @@ void test('local player sign-in outlives provider access, requires fresh staff p
     assert.ok(claims.expiresAt.getTime() <= Date.now() + 900_000);
     claims.expiresAt = new Date(0);
     const { session } = await auth.authenticate(first.token);
-    const actor = { userId: first.userId, sessionId: session.id, capabilities: new Set<string>() };
+    const actor = {
+      userId: first.userId,
+      sessionId: session.id,
+      capabilities: new Set<string>(),
+    };
     const access = app.get(AccessService);
     await access.session(actor, false);
     await assert.rejects(access.session(actor, true), /Verify your passkey/);
     assert.equal((await auth.me(first.token)).session.expiresAt, null);
     process.env.LOCAL_PERSISTENT_SIGN_IN = '0';
-    await assert.rejects(auth.authenticate(first.token), /expired or is invalid/);
+    await assert.rejects(
+      auth.authenticate(first.token),
+      /expired or is invalid/,
+    );
     process.env.LOCAL_PERSISTENT_SIGN_IN = '1';
     process.env.NODE_ENV = 'production';
-    await assert.rejects(auth.authenticate(first.token), /expired or is invalid/);
+    await assert.rejects(
+      auth.authenticate(first.token),
+      /expired or is invalid/,
+    );
     process.env.NODE_ENV = 'development';
     await auth.logout(first.token);
-    await assert.rejects(auth.authenticate(first.token), /expired or is invalid/);
+    await assert.rejects(
+      auth.authenticate(first.token),
+      /expired or is invalid/,
+    );
   } finally {
     if (previousMode === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousMode;
@@ -6900,7 +6913,16 @@ void test('local duel setup requires verified staff and opens one event across c
     const [first, second] = await Promise.all([setup(), setup()]);
     assert.equal(first.status, 200, JSON.stringify(first.body));
     assert.deepEqual(second.body, first.body);
-    assert.equal(first.body.state, 'registration_open');
+    const created: unknown = first.body;
+    assert.ok(
+      created &&
+        typeof created === 'object' &&
+        'id' in created &&
+        'state' in created,
+    );
+    assert.equal(created.state, 'registration_open');
+    const eventId = created.id;
+    assert.ok(typeof eventId === 'string');
     const events = await database.db
       .select()
       .from(schema.tournaments)
@@ -6916,14 +6938,20 @@ void test('local duel setup requires verified staff and opens one event across c
         .send({});
     for (const name of ['Falcon', 'Zanta']) {
       const waiting = await advance().expect(200);
-      assert.ok(waiting.body.missing.includes(name));
+      const progress: unknown = waiting.body;
+      assert.ok(
+        progress && typeof progress === 'object' && 'missing' in progress,
+      );
+      assert.ok(
+        Array.isArray(progress.missing) && progress.missing.includes(name),
+      );
       const player = await p07Player(game.id);
       const team = await p07Team(player, game.id, name);
       await request(app.getHttpServer())
         .post('/api/v1/competitions/apply')
         .set('Authorization', `Bearer ${player.token}`)
         .send({
-          id: first.body.id,
+          id: eventId,
           teamId: team.id,
           rosterUserIds: [player.userId],
         })
@@ -6938,21 +6966,25 @@ void test('local duel setup requires verified staff and opens one event across c
         participantLockAt: elapsed,
         startsAt: elapsed,
       })
-      .where(eq(schema.tournaments.id, first.body.id));
+      .where(eq(schema.tournaments.id, eventId));
     await setup().expect(200);
     const [ready, retry] = await Promise.all([advance(), advance()]);
     assert.equal(ready.status, 200, JSON.stringify(ready.body));
-    assert.ok(ready.body.matchId);
+    const scheduled: unknown = ready.body;
+    assert.ok(
+      scheduled && typeof scheduled === 'object' && 'matchId' in scheduled,
+    );
+    assert.ok(typeof scheduled.matchId === 'string');
     assert.deepEqual(retry.body, ready.body);
     const matches = await database.db
       .select()
       .from(schema.matches)
-      .where(eq(schema.matches.tournamentId, first.body.id));
+      .where(eq(schema.matches.tournamentId, eventId));
     assert.equal(matches.length, 1);
     const [rescheduled] = await database.db
       .select()
       .from(schema.tournaments)
-      .where(eq(schema.tournaments.id, first.body.id));
+      .where(eq(schema.tournaments.id, eventId));
     assert.ok(rescheduled.startsAt > elapsed);
     assert.equal(
       matches[0].scheduledAt?.getTime(),

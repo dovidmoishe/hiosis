@@ -336,7 +336,10 @@ export class AdminService {
           set: { counter: newCounter },
         });
       const until = new Date(
-        Math.min(Date.now() + 300_000, session.expiresAt?.getTime() ?? Infinity),
+        Math.min(
+          Date.now() + 300_000,
+          session.expiresAt?.getTime() ?? Infinity,
+        ),
       );
       const [updated] = await tx
         .update(authSessions)
