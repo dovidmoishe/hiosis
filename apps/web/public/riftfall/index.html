@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Riftfall · Hiosis Arcade</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #111018;
+        color: #f9eee1;
+        font:
+          15px Arial,
+          sans-serif;
+      }
+      main {
+        max-width: 1300px;
+        margin: auto;
+        padding: 18px clamp(10px, 3vw, 46px) 24px;
+      }
+      header,
+      footer,
+      .brand,
+      .actions,
+      .card,
+      .hud,
+      .keys {
+        display: flex;
+        align-items: center;
+      }
+      header {
+        justify-content: space-between;
+        border-bottom: 1px solid #39333e;
+        padding-bottom: 15px;
+      }
+      .brand {
+        gap: 10px;
+        font-weight: 900;
+        letter-spacing: 0.09em;
+      }
+      .mark {
+        display: grid;
+        place-items: center;
+        background: #f65e43;
+        color: #17121a;
+        width: 27px;
+        height: 27px;
+        clip-path: polygon(25% 0, 100% 0, 74% 100%, 0 100%);
+      }
+      header small,
+      .eyebrow,
+      .keyname {
+        font: 700 11px monospace;
+        letter-spacing: 0.14em;
+        color: #c7adad;
+      }
+      .title {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        margin: 17px 0 12px;
+      }
+      .title h1 {
+        font:
+          bold italic clamp(38px, 6vw, 80px)/0.82 Impact,
+          "Arial Black",
+          sans-serif;
+        letter-spacing: -0.055em;
+        margin: 0;
+        text-transform: uppercase;
+      }
+      .title span {
+        color: #ed896f;
+        font: 700 12px monospace;
+      }
+      .frame {
+        position: relative;
+        overflow: hidden;
+        border: 1px solid #624750;
+        background: #201d37;
+        isolation: isolate;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        aspect-ratio: 960/460;
+      }
+      .hud {
+        position: absolute;
+        top: 4%;
+        left: 3%;
+        right: 3%;
+        justify-content: space-between;
+        pointer-events: none;
+      }
+      .card {
+        gap: 10px;
+        background: #211b2de8;
+        padding: 7px 13px;
+        border-left: 4px solid var(--c);
+        min-width: 135px;
+      }
+      .card:last-child {
+        flex-direction: row-reverse;
+        text-align: right;
+        border-left: 0;
+        border-right: 4px solid var(--c);
+      }
+      .card b {
+        font:
+          bold italic clamp(16px, 2.6vw, 34px)/1 Impact,
+          "Arial Black",
+          sans-serif;
+        display: block;
+      }
+      .card small {
+        color: var(--c);
+        font: bold 10px monospace;
+        letter-spacing: 0.08em;
+      }
+      .card strong {
+        font: bold clamp(14px, 2.4vw, 28px) monospace;
+      }
+      .card i {
+        font: 12px monospace;
+        color: var(--c);
+        letter-spacing: 2px;
+      }
+      .overlay {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        pointer-events: none;
+        text-align: center;
+      }
+      .overlay strong {
+        color: #fff1cd;
+        font:
+          italic 900 clamp(26px, 7vw, 85px)/1 Impact,
+          "Arial Black",
+          sans-serif;
+        letter-spacing: -0.04em;
+        text-shadow: 4px 5px #281a2d;
+      }
+      .overlay span {
+        font: 700 11px monospace;
+        letter-spacing: 0.1em;
+        background: #241d2c;
+        padding: 5px 10px;
+        color: #ffcf8a;
+      }
+      .overlay:empty {
+        display: none;
+      }
+      footer {
+        justify-content: space-between;
+        gap: 14px;
+        padding: 14px 0;
+        border-bottom: 1px solid #39333e;
+      }
+      button,
+      select {
+        font:
+          700 13px Arial,
+          sans-serif;
+        border: 1px solid #62515f;
+        padding: 10px 14px;
+        background: #211e29;
+        color: #f7e8db;
+        border-radius: 3px;
+        cursor: pointer;
+      }
+      .actions {
+        gap: 7px;
+      }
+      #start {
+        background: #ff7954;
+        color: #231821;
+        border-color: #ff7954;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      .keys {
+        gap: 18px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+        color: #c0b4bb;
+        font: 12px monospace;
+      }
+      kbd {
+        color: #fff2dc;
+      }
+      .touch {
+        display: none;
+      }
+      .touch button {
+        touch-action: none;
+        user-select: none;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #ffe0a0;
+      }
+      #status {
+        font-size: 13px;
+      }
+      @media (pointer: coarse) {
+        .touch {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 5px;
+          margin-top: 10px;
+        }
+      }
+      @media (max-width: 680px) {
+        main {
+          padding: 10px;
+        }
+        .title {
+          margin-top: 14px;
+        }
+        .card {
+          min-width: 0;
+          padding: 4px 6px;
+          gap: 5px;
+        }
+        .card small,
+        .card i {
+          font-size: 8px;
+        }
+        footer {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+        .keys {
+          gap: 8px;
+        }
+        .hud {
+          top: 2%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <span class="mark">H</span> HIOSIS <small>/ ARCADE</small>
+        </div>
+        <small>PLATFORM FIGHTER</small>
+      </header>
+      <div class="title">
+        <h1>Riftfall</h1>
+        <span>EMBER GATE</span>
+      </div>
+      <div class="frame">
+        <canvas
+          width="1920"
+          height="920"
+          aria-label="Ember Gate fighting arena"
+        ></canvas>
+        <div class="hud">
+          <div class="card" style="--c: #ff925d">
+            <div><small>P1</small><b>FALCON</b><i></i></div>
+            <strong></strong>
+          </div>
+          <div class="card" style="--c: #86e3dc">
+            <div><small id="p2">CPU</small><b>ZANTA</b><i></i></div>
+            <strong></strong>
+          </div>
+        </div>
+        <div class="overlay"></div>
+      </div>
+      <footer>
+        <span id="status" role="status"
+          >Knock your rival off the stage twice to win.</span
+        >
+        <div class="actions">
+          <select aria-label="Opponent">
+            <option value="cpu">Vs CPU</option>
+            <option value="local">Two players</option></select
+          ><button id="sound" aria-label="Toggle sound" aria-pressed="false">
+            Sound off</button
+          ><button id="start">Start fight</button>
+        </div>
+      </footer>
+      <div class="keys">
+        <b class="keyname">FALCON</b><span><kbd>A D</kbd> move</span
+        ><span><kbd>W</kbd> double jump</span><span><kbd>F</kbd> strike</span
+        ><span><kbd>Shift</kbd> dash</span><span><kbd>S</kbd> drop</span
+        ><span id="keys2" hidden
+          ><b class="keyname">ZANTA</b>　← → move　↑ jump　/ strike　Right Shift
+          dash　↓ drop</span
+        >
+      </div>
+      <div class="touch" aria-label="Falcon controls">
+        <button data-key="0">←</button><button data-key="1">→</button
+        ><button data-key="2">Jump</button><button data-key="3">Strike</button
+        ><button data-key="4">Dash</button><button data-key="5">Drop</button>
+      </div>
+    </main>
+    <script src="engine.js"></script>
+    <script src="render.js"></script>
+    <script src="arena.js"></script>
+  </body>
+</html>

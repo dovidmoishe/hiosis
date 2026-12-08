@@ -28,6 +28,7 @@ const groups = [
     links: [
       { href: "/competitions", label: "Manage tournaments", icon: "calendar" },
       { href: "/operations", label: "Match operations", icon: "draw" },
+      { href: "/docs", label: "Partner docs", icon: "checklist" },
       { href: "/organiser", label: "Organiser", icon: "organiser" },
     ],
   },

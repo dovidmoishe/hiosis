@@ -243,6 +243,7 @@ export function BroadcastStudio() {
       });
       if (lease.current?.sessionId === l.sessionId)
         lease.current = { ...l, ...s };
+      setError("");
       setHealth(s.state);
     } catch (e) {
       setError(message(e));

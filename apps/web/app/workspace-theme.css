@@ -185,3 +185,71 @@ body, .app-shell, .admin-shell { background: var(--paper); }
 .team-chat-messages p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: .35rem; }
 .team-chat-messages time { font-size: .8em; }
 .team-chat-messages .text-button + .text-button { margin-inline-start: 1rem; }
+
+/* Fixture funding and the settlement receipt share a single settings panel. */
+details.fixture-settings {padding:0;overflow:hidden;border:1px solid var(--line);background:var(--surface);border-radius:12px}
+.fixture-settings>summary {padding:16px 20px;cursor:pointer;font-weight:800}
+.fixture-settings[open]>summary {border-bottom:1px solid var(--line)}
+.fixture-settings .fixture-settings-form,.fixture-purse {padding:20px;display:grid;gap:16px}
+.fixture-settings .fixture-switch {display:flex;align-items:center;gap:10px;font-weight:700;cursor:pointer}
+.fixture-switch input[type=checkbox] {accent-color:var(--action);width:19px;height:19px;flex:none;margin:0}
+.fixture-funding {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:16px}
+.fixture-funding label {display:grid;gap:7px;font-size:.83rem;font-weight:700}
+.fixture-settings .fixture-funding :is(input,select) {box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin:0;border:1px solid #bbb2a9;border-radius:6px;padding:8px 12px;background:var(--surface);color:inherit;font:inherit}
+.fixture-save,.fixture-purse li {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.fixture-save p,.fixture-purse p,.fixture-purse h3 {margin:0}
+.fixture-save p,.fixture-purse p,.fixture-purse small {color:var(--muted);font-size:.84rem}
+.fixture-purse {border-top:1px solid var(--line);gap:8px;background:#faf8f4}
+.fixture-purse ol {list-style:none;padding:0;margin:4px 0}
+.fixture-purse li {padding:12px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.fixture-purse> a {justify-self:start;font-weight:750;text-decoration:underline;text-underline-offset:3px}
+.fixture-settings>p {padding:0 20px 14px}
+
+.watch-room {max-width:1320px}
+.watch-mast {display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.watch-mast {margin-bottom:14px}.watch-mast>a {font-weight:750}.watch-mast .match-share {margin:0}
+.watch-room .theater-player {width:100%;max-width:none;padding:0;overflow:hidden;border:0;border-radius:12px;background:#17151a;color:white}
+.theater-player .public-video-surface {position:relative;display:grid;align-items:stretch;aspect-ratio:16/9;min-height:0;background:#100f13}
+.theater-player .public-video-surface[data-playing=false] {background:linear-gradient(0deg,#0e0b11f5 2%,#180f2040 90%),url('/images/cover-stage.webp') center/cover}
+.theater-player video:not([hidden]) {position:absolute;inset:0;height:100%;width:100%;object-fit:contain;border:0}
+.theater-player video[hidden] {display:none}
+.theater-player .public-video-placeholder {align-self:end;text-align:left;display:grid;justify-items:start;align-content:end;padding:clamp(18px,4vw,52px);color:#fff;background:none}
+.theater-player .public-video-placeholder .eyebrow {color:#efc3af}
+.theater-player .public-video-placeholder h2 {font:700 clamp(22px,4.2vw,54px)/1.05 var(--font-ui),sans-serif;letter-spacing:0;color:white;margin:8px 0}
+.theater-player .public-player-caption {background:#1d1b21;color:#ece6e2;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.theater-player .public-player-caption p,.theater-player .public-player-caption button {margin:0;color:inherit}
+.watch-mast > * {min-width:0;max-width:100%;overflow-wrap:anywhere}
+.theater-player .public-video-placeholder {justify-content:start}
+.watch-controls {display:flex;align-items:center;gap:10px}
+.watch-controls button {border:1px solid #635d67;border-radius:5px;color:white;background:transparent;padding:7px 10px;white-space:nowrap}
+.theater-player:fullscreen {border-radius:0;display:flex;flex-direction:column;justify-content:center}
+.theater-player:fullscreen .public-video-surface {width:100%;flex:1;min-height:0;aspect-ratio:auto}
+@media(max-width:540px){.theater-player .public-player-caption{flex-wrap:wrap}}
+
+.watch-scoreboard {padding:24px 0 22px;overflow-wrap:anywhere}
+.watch-scoreboard>p,.watch-status {margin:0;color:var(--muted);font-size:.8rem;font-weight:580}
+.watch-scoreboard h1 {display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;margin:7px 0 9px;font:760 clamp(1.55rem,3vw,2.4rem)/1.22 var(--font-ui),sans-serif;letter-spacing:-.045em}
+.watch-competitor {display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:.4em;min-width:0;max-width:100%}
+.watch-competitor small {font:550 .8rem var(--font-ui),sans-serif;color:var(--muted);letter-spacing:0}
+.watch-competitor b {font-variant-numeric:tabular-nums;color:var(--action)}
+.watch-status {display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px}
+.watch-status>span {text-transform:capitalize}
+.watch-status a {text-decoration:underline;text-underline-offset:3px}
+.watch-room .watch-market {margin:0 0 12px;padding:16px 20px 8px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.watch-market .public-section-heading {margin:0;align-items:baseline;flex-wrap:wrap;gap:4px 15px}
+.watch-market .public-section-heading h2 {font:730 1rem/1.5 var(--font-ui),sans-serif;text-transform:none;letter-spacing:-.015em}
+.watch-market .public-section-heading a {margin:0;font-size:.8rem;color:var(--muted)}
+.watch-market .watch-claim {display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin:14px 0}
+.watch-claim>div {margin:0 auto 0 0}
+.watch-claim>div strong {font-size:1.25rem}
+.watch-market-details {padding:7px 0;border-top:1px solid var(--line);font-size:.8rem;color:var(--muted)}
+.watch-room summary {cursor:pointer}
+.watch-disclosure {border-bottom:1px solid var(--line);padding:0 3px}
+.watch-disclosure>summary {padding:15px 0;font-size:.9rem;font-weight:650}
+.watch-disclosure-body {font-size:.85rem;color:var(--muted);min-width:0;padding-bottom:12px}
+.watch-disclosure-body dl {margin:0;display:grid;gap:10px}
+.watch-disclosure-body dl div {display:grid;grid-template-columns:minmax(70px,110px) minmax(0,1fr);gap:12px}
+.watch-disclosure-body dd {margin:0;color:var(--ink);overflow-wrap:anywhere}
+.watch-disclosure-body .public-table-scroll {margin-top:10px}
+.watch-room details>summary::after {content:"";width:7px;height:7px;flex:none;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-right:3px}
+.watch-room details[open]>summary::after {transform:rotate(225deg)}

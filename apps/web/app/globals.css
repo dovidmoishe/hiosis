@@ -444,7 +444,7 @@ select:focus-visible { outline:2px solid var(--red); outline-offset:3px; }
   background: url("/images/arena-operator.webp") no-repeat 65% 10% / auto 150%;
 }
 .poster-copy { padding: clamp(24px,4vw,56px); color: white; max-width: 58%; }
-.poster-copy h1 { font: 900 clamp(76px,9vw,136px)/.86 var(--font-poster), sans-serif; letter-spacing: -.015em; text-transform: uppercase; margin: 0 0 18px; }
+.poster-copy h1 { font: 700 clamp(36px,7vw,108px)/.95 var(--font-ui), sans-serif; letter-spacing: -.015em; text-transform: uppercase; margin: 0 0 18px; }
 .poster-copy p { max-width: 31ch; line-height: 1.5; margin-bottom: 24px; }
 .poster-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 22px; }
 .poster-actions .button { background: var(--blush); color: var(--cola); border-color: transparent; }

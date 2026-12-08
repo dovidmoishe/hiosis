@@ -122,3 +122,61 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.payout {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 14px;
+}
+.payout span,
+.payout small,
+.feedback span {
+  color: var(--muted);
+}
+.payout strong {
+  font-size: clamp(1.5rem, 3vw, 2rem);
+  font-variant-numeric: tabular-nums;
+}
+.payout strong small {
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.feedback span {
+  display: block;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.feedback a {
+  font-size: 0.85rem;
+  text-decoration: underline;
+}
+
+.dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(20px, 5vw, 32px);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: 0 18px 64px #15090b33;
+}
+.dialog::backdrop { background: #1c131799; }
+.dialog h2 { margin: 0 0 1rem; font-size: 1.5rem; }
+.dialogActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 24px; }
+.dialogActions a, .receiptButton { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.receiptButton { margin-top: 10px; min-height: 44px; background: none; border: none; padding: 0; font: inherit; cursor: pointer; }

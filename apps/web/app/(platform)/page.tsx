@@ -21,7 +21,7 @@ export default async function Home() {
   ]);
   const upcoming = schedule?.items.slice().sort((a,b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)).slice(0,3) ?? [];
   return <div className="arena-dashboard">
-    <header className="arena-heading"><h1>Arena</h1><Link className="button secondary" href="/sign-up">Join Hiosis</Link></header>
+    <header className="arena-heading"><h1>Arena</h1><div className="button-row"><a className="button" href="/riftfall/index.html">Play Riftfall</a><Link className="button secondary" href="/sign-up">Join Hiosis</Link></div></header>
     <nav className="arena-destinations" aria-label="Tournament tools">
       {destinations.map(item => <Link key={item.href} className={`arena-tile tone-${item.tone}`} href={item.href}>
         <span className="tile-symbol"><Icon name={item.icon} size={30}/></span>

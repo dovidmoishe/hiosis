@@ -3,7 +3,16 @@ import { AuthForm } from "./auth-form";
 import styles from "./trade-view.module.css";
 
 export type Position =
-  { cash: string; yes: string; no: string } | "guest" | "error" | null;
+  | {
+      cash: string;
+      yes: string;
+      no: string;
+      payout?: string;
+      playerShare?: string;
+    }
+  | "guest"
+  | "error"
+  | null;
 export function format(raw: string) {
   const unit = 1000000n;
   const n = BigInt(raw),
