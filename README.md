@@ -8,6 +8,21 @@ Hiosis turns any game into an esports event. Organisers run the tournament, fans
 
 **On-chain:** the program is live on Devnet at [`HHKpj5gBbYT4WVbrXfo9Pj4jGVNfLa1XrLsEM4MDZ6aB`](https://explorer.solana.com/address/HHKpj5gBbYT4WVbrXfo9Pj4jGVNfLa1XrLsEM4MDZ6aB?cluster=devnet). Every trade and payout from the demo is listed in [devnet-receipts.json](demo/riftfall/devnet-receipts.json).
 
+## Built during the hackathon
+
+Hiosis started as a tournament platform before this hackathon. Between November 19 and December 2 we built the base: accounts, teams, tournaments, brackets, match scheduling, staff-verified results and live match pages.
+
+Everything to do with prediction markets was built during the hackathon, from December 5 to December 8:
+
+- **The Solana program** (`programs/fixture-market/`): YES/NO markets for each knockout fixture, trading on a price curve, result review by an independent reviewer, payouts to winners, refunds when a match is cancelled, splitting fees among the winning team's players, and the tournament prize pool.
+- **Market backend:** opening markets for each fixture, building transactions for fans to sign, settling markets from verified results, and paying out the prize pool to ranked teams.
+- **Trading on the match page:** the trade ticket, a full trader view, wallet checks, claims and refunds, and live positions and payouts.
+- **Games that report their own results:** a game server can post a signed winner or draw. Hiosis publishes the result automatically and keeps the market closed through a replay.
+- **Riftfall and the Ember Cup demo:** a small fighting game built for the demo, the recorded fixture and its Devnet receipts.
+- **Polish and hardening:** a redesign of the tournament and player pages, private team chat, guides for game partners, and fixes from a full code review: slippage protection, settlement after a draw changes, prompt market closing, signed game results and safer background jobs.
+
+Open-source components we built on include Pinocchio, LiteSVM, Next.js, NestJS, Drizzle ORM, LiveKit and Fumadocs. Sign-in and embedded wallets use Turnkey.
+
 ## The problem
 
 Fans love picking winners, but those picks usually happen on a separate betting site, and the players they're betting on never see a cent. Small tournaments also struggle to fund prize pools at all.
