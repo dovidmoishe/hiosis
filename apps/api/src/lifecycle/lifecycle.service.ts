@@ -370,7 +370,7 @@ export class LifecycleService {
     ).rows;
     const rosters = (
       await this.database.db.execute(
-        sql`select rs.id,rs.tournament_id as "tournamentId",rs.revision,rp.user_id as "userId",case when u.anonymised_at is null and u.disabled_at is null then rp.display_name_snapshot else 'Former player' end as name,rp.substitute from roster_snapshots rs join entries e on e.id=rs.entry_id join tournaments t on t.id=e.tournament_id join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id join roster_players rp on rp.roster_id=rs.id join users u on u.id=rp.user_id where e.team_id=${teamId} and rs.locked_at is not null and ${publicEventVisible} order by rs.created_at desc,rp.substitute limit 500`,
+        sql`select rs.id,rs.tournament_id as "tournamentId",rs.revision,case when u.anonymised_at is null and u.disabled_at is null then rp.user_id end as "userId",case when u.anonymised_at is null and u.disabled_at is null then rp.display_name_snapshot else 'Former player' end as name,rp.substitute from roster_snapshots rs join entries e on e.id=rs.entry_id join tournaments t on t.id=e.tournament_id join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id join roster_players rp on rp.roster_id=rs.id join users u on u.id=rp.user_id where e.team_id=${teamId} and rs.locked_at is not null and ${publicEventVisible} order by rs.created_at desc,rp.substitute limit 500`,
       )
     ).rows;
     const awards = (
