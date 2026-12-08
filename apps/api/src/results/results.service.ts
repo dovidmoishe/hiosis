@@ -18,6 +18,8 @@ import {
 } from '../eligibility/eligibility.service';
 import type { Principal } from '../common/principal';
 import { validateScores, units, decimal, type ScoreInput } from './scoring';
+import { gameSource } from './game-source';
+import type { GameFinish } from './game-events';
 type StandingStat = {
   entry: typeof s.entries.$inferSelect;
   played: number;
@@ -213,6 +215,10 @@ export class ResultsService {
       await tx.execute(STAFF_LOCK);
       const c = await this.context(tx, i.matchId);
       await this.governance.matchPermission(a, i.matchId, 'audit', tx);
+      if (gameSource(i.matchId))
+        throw new ConflictException(
+          'This fixture receives its result from the game',
+        );
       if (
         c.match.version !== i.version ||
         c.stage.state === 'paused' ||
@@ -398,30 +404,7 @@ export class ResultsService {
           .update(s.matches)
           .set({ state: 'completed', version: c.match.version + 1 })
           .where(eq(s.matches.id, r.matchId));
-        if (c.match.startedAt && c.match.endedAt) {
-          const teams = (
-            await tx.execute<{ teamId: string }>(
-              sql`select distinct e.team_id as "teamId" from match_participants p join entries e on e.id=p.entry_id where p.match_id=${r.matchId}`,
-            )
-          ).rows;
-          for (const team of teams)
-            await tx
-              .insert(s.teamActivity)
-              .values({
-                teamId: team.teamId,
-                type: 'verified_match',
-                sourceKey: `verified:${r.matchId}:${team.teamId}`,
-                occurredAt: c.match.endedAt,
-                details: { matchId: r.matchId },
-              })
-              .onConflictDoNothing();
-        }
-        await this.rebuild(tx, a, c.event.id);
-        await this.eligibility.recordFactsChange(tx, `result:${r.id}`, {
-          matchId: r.matchId,
-          reason: 'Verified staff result published',
-        });
-        await this.notices(tx, c.event.id, 'result.verified', r.id, r.matchId);
+        await this.afterPublication(tx, a, c.event.id, c.match, r.id);
       }
       await this.audit(tx, a, c.event.id, r.id, i.action, i.reason);
       return {
@@ -432,6 +415,211 @@ export class ResultsService {
               ? 'rejected'
               : 'verified',
       };
+    });
+  }
+  private async afterPublication(
+    tx: Tx,
+    a: Principal,
+    eventId: string,
+    match: typeof s.matches.$inferSelect,
+    resultId: string,
+  ) {
+    if (match.startedAt && match.endedAt) {
+      const teams = (
+        await tx.execute<{ teamId: string }>(
+          sql`select distinct e.team_id as "teamId" from match_participants p join entries e on e.id=p.entry_id where p.match_id=${match.id}`,
+        )
+      ).rows;
+      for (const team of teams)
+        await tx
+          .insert(s.teamActivity)
+          .values({
+            teamId: team.teamId,
+            type: 'verified_match',
+            sourceKey: `verified:${match.id}:${team.teamId}`,
+            occurredAt: match.endedAt,
+            details: { matchId: match.id },
+          })
+          .onConflictDoNothing();
+    }
+    await this.rebuild(tx, a, eventId);
+    await this.eligibility.recordFactsChange(tx, `result:${resultId}`, {
+      matchId: match.id,
+      reason: 'Verified match result published',
+    });
+    await this.notices(tx, eventId, 'result.verified', resultId, match.id);
+  }
+
+  async gameFinish(id: string, event: GameFinish, actorId: string) {
+    const [first, second] = event.stocks;
+    if (first > 0 && second > 0)
+      throw new BadRequestException(
+        'A final ring-out requires an eliminated fighter',
+      );
+    const outcome =
+      first === second ? 'draw' : first > second ? 'first' : 'second';
+    if (outcome !== event.outcome)
+      throw new BadRequestException('Outcome and remaining stocks disagree');
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify([event.teams, event.stocks, outcome]))
+      .digest('hex');
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      const [prior] = await tx
+        .select()
+        .from(s.auditEvents)
+        .where(
+          and(
+            eq(s.auditEvents.resourceId, id),
+            eq(s.auditEvents.requestId, event.eventId),
+            eq(s.auditEvents.action, 'game.finish'),
+          ),
+        );
+      if (prior) {
+        if (prior.after?.fingerprint !== fingerprint)
+          throw new ConflictException(
+            'Event ID already has a different result',
+          );
+        return { status: prior.after.status, resultId: prior.after.resultId };
+      }
+      const c = await this.context(tx, id);
+      if (
+        !c.match.startedAt ||
+        !['in_progress', 'awaiting_results'].includes(c.match.state) ||
+        c.stage.state === 'paused' ||
+        c.stage.state === 'cancelled' ||
+        c.rule.format !== 'single_elimination' ||
+        ['cancelled', 'archived', 'completed'].includes(c.event.state)
+      )
+        throw new ConflictException('An active knockout match is required');
+      const slots = await tx
+        .select({
+          id: s.matchParticipants.id,
+          team: s.entries.teamId,
+          position: s.matchParticipants.position,
+        })
+        .from(s.matchParticipants)
+        .innerJoin(s.entries, eq(s.entries.id, s.matchParticipants.entryId))
+        .where(
+          and(
+            eq(s.matchParticipants.matchId, id),
+            isNull(s.entries.releasedAt),
+          ),
+        )
+        .orderBy(s.matchParticipants.position);
+      if (
+        slots.length !== 2 ||
+        slots.some(
+          (slot, i) => slot.position !== i + 1 || slot.team !== event.teams[i],
+        )
+      )
+        throw new ConflictException('Teams do not match the published fixture');
+      if (
+        (
+          await tx
+            .select({ id: s.resultRevisions.id })
+            .from(s.resultRevisions)
+            .where(eq(s.resultRevisions.matchId, id))
+            .limit(1)
+        ).length
+      )
+        throw new ConflictException('Fixture already has a result');
+      if (
+        (
+          await tx
+            .select({ id: s.disputes.id })
+            .from(s.disputes)
+            .where(
+              and(
+                eq(s.disputes.tournamentId, c.event.id),
+                inArray(s.disputes.state, [
+                  'open',
+                  'under_review',
+                  'escalated',
+                ]),
+              ),
+            )
+            .limit(1)
+        ).length
+      )
+        throw new ConflictException('Fixture is under dispute');
+      let resultId: string | null = null;
+      if (outcome !== 'draw') {
+        const now = new Date();
+        const [revision] = await tx
+          .insert(s.resultRevisions)
+          .values({
+            matchId: id,
+            tournamentId: c.event.id,
+            ruleVersionId: c.rule.id,
+            revision: 1,
+            state: 'verified',
+            enteredBy: actorId,
+            verifiedBy: actorId,
+            verifiedAt: now,
+            observationBasis: 'game_event',
+            reason: 'Authenticated game finish',
+          })
+          .returning();
+        resultId = revision.id;
+        const scores = validateScores(
+          slots.map((slot) => slot.id),
+          slots.map((slot, i) => {
+            const won = (outcome === 'first') === (i === 0);
+            return {
+              participantId: slot.id,
+              placement: won ? 1 : 2,
+              outcome: won ? 'win' : 'loss',
+              score: String(event.stocks[i]),
+            };
+          }),
+          c.rule.format,
+          [],
+        );
+        await tx.insert(s.resultScores).values(
+          scores.map((score) => ({
+            ...score,
+            resultRevisionId: revision.id,
+            matchId: id,
+            metrics: {},
+          })),
+        );
+        const [match] = await tx
+          .update(s.matches)
+          .set({
+            state: 'completed',
+            endedAt: c.match.endedAt ?? now,
+            version: c.match.version + 1,
+          })
+          .where(eq(s.matches.id, id))
+          .returning();
+        await this.afterPublication(
+          tx,
+          { userId: actorId, capabilities: new Set() },
+          c.event.id,
+          match,
+          revision.id,
+        );
+      }
+      const status = outcome === 'draw' ? 'replay_required' : 'published';
+      await tx.insert(s.auditEvents).values({
+        actorKind: 'system',
+        tournamentId: c.event.id,
+        action: 'game.finish',
+        resourceType: 'match',
+        resourceId: id,
+        requestId: event.eventId,
+        reason: 'Authenticated game finish',
+        after: {
+          status,
+          resultId,
+          fingerprint,
+          outcome,
+          teams: event.teams,
+          stocks: event.stocks,
+        },
+      });
+      return { status, resultId };
     });
   }
   async validateRevision(tx: Tx, r: typeof s.resultRevisions.$inferSelect) {

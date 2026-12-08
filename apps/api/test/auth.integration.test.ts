@@ -6995,3 +6995,95 @@ void test('local duel setup requires verified staff and opens one event across c
     else process.env.LOCAL_TOURNAMENT_SETUP = previous;
   }
 });
+
+void test('connected knockout finish authenticates the fixture, replays a draw and publishes one decisive revision', async () => {
+  const f = await p11Setup();
+  const draw = (
+    await p11Post(f.root.token, 'draft', {
+      tournamentId: f.event.id,
+      method: 'random',
+      order: [],
+      revision: 0,
+      reason: 'Prepare the connected knockout fixture',
+    }).expect(200)
+  ).body as { id: string; revision: number };
+  await p11Post(f.root.token, 'publish', {
+    tournamentId: f.event.id,
+    drawId: draw.id,
+    revision: draw.revision,
+    reason: 'Publish the connected fixture draw',
+  }).expect(200);
+  const {
+    rows: [fixture],
+  } = await pool.query<{ id: string; teams: string[] }>(
+    'select p.match_id as id,array_agg(e.team_id order by p.position) teams from match_participants p join entries e on e.id=p.entry_id where p.tournament_id=$1 group by p.match_id having count(*)=2 limit 1',
+    [f.event.id],
+  );
+  const secret = randomUUID();
+  const previous = process.env.GAME_RESULT_SOURCES;
+  process.env.GAME_RESULT_SOURCES = JSON.stringify({
+    [fixture.id]: { publisherId: f.root.userId, secret },
+  });
+  const finish = (body: object, key: string = secret) =>
+    request(app.getHttpServer())
+      .post('/api/v1/matches/' + fixture.id + '/game-events/finish')
+      .set('X-Game-Key', key)
+      .send(body);
+  const tied = {
+    eventId: randomUUID(),
+    teams: fixture.teams,
+    stocks: [0, 0],
+    outcome: 'draw',
+  };
+  try {
+    await finish(tied, 'unassigned').expect(401);
+    await finish(tied).expect(409);
+    await pool.query(
+      "update matches set started_at=now(),state='in_progress' where id=$1",
+      [fixture.id],
+    );
+    await finish({ ...tied, teams: [...fixture.teams].reverse() }).expect(409);
+    await finish({ ...tied, stocks: [1, 1] }).expect(400);
+    await finish({ ...tied, stocks: [0, 3], outcome: 'second' }).expect(400);
+    await finish({ ...tied, outcome: 'first' }).expect(400);
+    assert.equal(
+      ((await finish(tied).expect(200)).body as { status: string }).status,
+      'replay_required',
+    );
+    assert.equal(
+      (
+        await pool.query<{ state: string }>(
+          'select state from matches where id=$1',
+          [fixture.id],
+        )
+      ).rows[0].state,
+      'in_progress',
+    );
+    const decisive = {
+      ...tied,
+      eventId: randomUUID(),
+      stocks: [0, 2],
+      outcome: 'second',
+    };
+    const [first, retry] = await Promise.all([
+      finish(decisive).expect(200),
+      finish(decisive).expect(200),
+    ]);
+    assert.equal((first.body as { status: string }).status, 'published');
+    assert.deepEqual(first.body, retry.body);
+    await finish({ ...decisive, stocks: [0, 1] }).expect(409);
+    await finish({ ...decisive, eventId: randomUUID() }).expect(409);
+    assert.equal(
+      ((await finish(tied).expect(200)).body as { status: string }).status,
+      'replay_required',
+    );
+    const { rows } = await pool.query(
+      "select p.position, r.observation_basis from result_revisions r join result_scores s on s.result_revision_id=r.id join match_participants p on p.id=s.participant_id where r.match_id=$1 and r.state='verified' and s.outcome='win'",
+      [fixture.id],
+    );
+    assert.deepEqual(rows, [{ position: 2, observation_basis: 'game_event' }]);
+  } finally {
+    if (previous === undefined) delete process.env.GAME_RESULT_SOURCES;
+    else process.env.GAME_RESULT_SOURCES = previous;
+  }
+});

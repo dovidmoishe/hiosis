@@ -37,6 +37,8 @@ import {
   type PrincipalRequest,
 } from '../common/principal';
 import { ResultsService } from './results.service';
+import { GameEventsController } from './game-events';
+
 class ScoreDto {
   @IsUUID() participantId!: string;
   @IsInt() @Min(1) @Max(100) placement!: number;
@@ -86,7 +88,7 @@ class ResultsController {
 }
 @Module({
   imports: [DatabaseModule, AdminModule, AccessModule, EligibilityModule],
-  controllers: [ResultsController],
+  controllers: [ResultsController, GameEventsController],
   providers: [ResultsService, PrincipalGuard],
   exports: [ResultsService],
 })

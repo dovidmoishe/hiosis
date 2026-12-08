@@ -1,3 +1,4 @@
+import { gameSource } from '../results/game-source';
 import { PublicService } from '../public/public.service';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -1010,7 +1011,7 @@ export class MatchOpsService {
           );
         if (
           !roles.some((x) => x.capability === 'host') ||
-          !roles.some((x) => x.capability === 'audit') ||
+          (!gameSource(m.id) && !roles.some((x) => x.capability === 'audit')) ||
           (r.rules.broadcastRequired &&
             !roles.some((x) => x.capability === 'broadcast'))
         )

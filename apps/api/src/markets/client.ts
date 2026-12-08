@@ -338,23 +338,15 @@ export class MarketClient {
     );
     return { cash, yes, no };
   }
-  async teamClaimTransaction(
+  async teamShareQuote(
+    live: NonNullable<Awaited<ReturnType<MarketClient['read']>>>,
     binding: MarketBinding,
     holder: PublicKey,
     members: string[],
   ) {
-    const live = await this.read(binding);
-    if (
-      !live ||
-      !live.state.distributed ||
-      live.state.phase !== 'settled' ||
-      !['yes', 'no'].includes(live.state.outcome ?? '')
-    )
-      throw new TradeUnavailable('Team shares open after fee distribution');
     const side = live.state.outcome === 'yes' ? 0 : 1;
     const index = members.indexOf(holder.toBase58());
-    if (index < 0)
-      throw new TradeUnavailable('This wallet was not in the winning lineup');
+    if (index < 0) return null;
     const n = members.length;
     const { authority, proof } = lineupCommitment(
       this.program,
@@ -372,13 +364,34 @@ export class MarketClient {
       bitmap?.owner.equals(this.program) &&
       bitmap.data[index >> 3] & (1 << (index % 8))
     )
-      throw new TradeUnavailable('Team share already claimed');
+      return null;
     const allocation =
       (live.state.fees * BigInt(live.state.teamShareBps)) / 10000n;
     const net = live.state.pool ? allocation - allocation / 10n : allocation;
     const amount = net / BigInt(n) + BigInt(BigInt(index) < net % BigInt(n));
-    if (!amount)
-      throw new TradeUnavailable('No team fee is due to this wallet');
+    if (!amount) return null;
+    return { amount, n, index, authority, proof };
+  }
+  async teamClaimTransaction(
+    binding: MarketBinding,
+    holder: PublicKey,
+    members: string[],
+  ) {
+    const live = await this.read(binding);
+    if (
+      !live ||
+      !live.state.distributed ||
+      live.state.phase !== 'settled' ||
+      !['yes', 'no'].includes(live.state.outcome ?? '')
+    )
+      throw new TradeUnavailable('Team shares open after fee distribution');
+    const quote = await this.teamShareQuote(live, binding, holder, members);
+    if (!quote) {
+      if (!members.includes(holder.toBase58()))
+        throw new TradeUnavailable('This wallet was not in the winning lineup');
+      throw new TradeUnavailable('Team share already claimed or no fee due');
+    }
+    const { amount, n, index, authority, proof } = quote;
     const count = Buffer.alloc(4);
     count.writeUInt32LE(proof.length);
     const block = await this.rpc.getLatestBlockhash({
@@ -405,6 +418,19 @@ export class MarketClient {
       transaction,
       lastValidBlockHeight: block.lastValidBlockHeight,
     };
+  }
+  async refundableFees(market: PublicKey, holder: PublicKey, slot: number) {
+    const info = await this.rpc.getAccountInfo(
+      this.feeReceipt(market, holder),
+      { minContextSlot: slot },
+    );
+    return this.feeAmount(info);
+  }
+  private feeAmount(info: AccountInfo<Buffer> | null) {
+    if (!info) return 0n;
+    if (!info.owner.equals(this.program) || info.data.length !== 8)
+      throw new TradeUnavailable('Invalid trading fee receipt');
+    return info.data.readBigUInt64LE();
   }
   private feeReceipt(market: PublicKey, trader: PublicKey) {
     return PublicKey.findProgramAddressSync(
@@ -458,9 +484,7 @@ export class MarketClient {
     }
     const fees = voided ? accounts[sides.length] : null;
     if (fees) {
-      if (!fees.owner.equals(this.program) || fees.data.length !== 8)
-        throw new TradeUnavailable('Invalid trading fee receipt');
-      const refund = fees.data.readBigUInt64LE();
+      const refund = this.feeAmount(fees);
       if (refund) {
         amount += refund;
         instructions.push(

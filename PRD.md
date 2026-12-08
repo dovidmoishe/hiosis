@@ -9,7 +9,9 @@
 
 This document consolidates the original version 4.0 requirements and the subsequent product discussion into one implementation reference. It defines product behaviour, operational workflows, permissions, and acceptance criteria. Detailed entities, relationships, database schema, APIs, and implementation tasks will be designed after this PRD.
 
-The latest product decisions take precedence where they change version 4.0:
+The latest product decisions take precedence where they change earlier requirements:
+
+- **Connected knockout fixtures (2026-12-06).** An explicitly configured game host can report its own finish directly to Hiosis. The host authenticates a fixture-scoped POST with an event ID, both teams, scores and outcome. A decisive event publishes the result and advances the bracket automatically. A draw keeps trading closed and requires a replay on the same fixture. Only a decisive finish can trigger winner settlement. Staff observation and independent score verification apply to unconnected fixtures. Broadcasting and the existing market challenge and appeal periods remain independent.
 
 - **Hiosis is the public product brand, under Immortalz Gaming.** Use the supplied flyer's faceted red/black logo direction and messaging: "Bridging Web2 gamers into Web3 gaming" and "Same games. Bigger possibilities." Present Solana as the selected blockchain network, without implying a commercial partnership. Immortalz Gaming remains the parent/operator; historical requirements and internal identifiers may retain that name.
 
@@ -492,7 +494,9 @@ The URL must remain useful before, during, and after the match. Before live play
 
 Competition pages must expose the public schedule and entry points to individual match pages. Stream restarts must not require viewers to obtain a new match link. Public APIs/pages must exclude private room details, unpublished audit notes, draft score revisions, private user data, and stream publishing credentials. A match ID is an identifier, not an authorisation credential.
 
-## 18. Staff audit, score entry, and verification
+## 18. Result publication, staff audit and verification
+
+For connected fixtures, the authenticated game event is the authoritative result. Hiosis checks the two fixture slots, active match, published rules and consistency of the scores and outcome. Retries return the original acknowledgement. Conflicting submissions cannot replace a published result. Riftfall computes ring-outs on its local game server and accepts player controls from the browser. Each fighter starts with two lives (stocks). A terminal event reports both remaining stock counts, with at least one fighter at zero. Two zeroes require a replay. The staff workflow below applies to other fixtures.
 
 ### 18.1 Authoritative result workflow
 

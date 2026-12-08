@@ -298,8 +298,18 @@ export class MarketsService {
           sql`select 1 from fixture_funding where match_id=${id} and signed_transaction is not null`,
         )
       ).rows.length;
+    const replayRequired =
+      live?.state.phase === 'closed' &&
+      ['in_progress', 'awaiting_results'].includes(binding.matchState) &&
+      (
+        await this.database.db.execute(
+          sql`select 1 from audit_events where resource_id=${id}
+          and resource_type='match' and action='game.finish' and after->>'status'='replay_required' limit 1`,
+        )
+      ).rows.length > 0;
     return jsonSafe({
       ...binding,
+      replayRequired,
       opening: live
         ? null
         : reserved
@@ -352,11 +362,41 @@ export class MarketsService {
   }
   async position(id: string, user: string, accountId: string) {
     const wallet = await this.wallet(user, accountId);
-    const { chain, live } = await this.load(id);
+    const { chain, live, binding } = await this.load(id);
     if (!live) throw new ConflictException('Market has not opened');
     const holder = new PublicKey(wallet.address);
     try {
-      return await chain.position(live.state.mints, live.slot, holder);
+      const balances = await chain.position(
+        live.state.mints,
+        live.slot,
+        holder,
+      );
+      const side = live.state.outcome;
+      if (live.state.phase !== 'settled') return balances;
+      const members =
+        side === 'yes' || side === 'no'
+          ? binding.lineups[side === 'yes' ? 0 : 1]
+          : null;
+      const share =
+        members && live.state.distributed
+          ? await chain.teamShareQuote(
+              live,
+              binding,
+              holder,
+              members.map((m) => m.wallet),
+            )
+          : null;
+      const payout =
+        side === 'void'
+          ? BigInt(balances.yes) / 2n +
+            BigInt(balances.no) / 2n +
+            (await chain.refundableFees(live.market, holder, live.slot))
+          : BigInt(side === 'yes' ? balances.yes : balances.no);
+      return {
+        ...balances,
+        payout: payout.toString(),
+        playerShare: share?.amount.toString() ?? '0',
+      };
     } catch {
       throw new ServiceUnavailableException(
         'Wallet balances are temporarily unavailable',
