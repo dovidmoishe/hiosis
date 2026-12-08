@@ -7,6 +7,13 @@ const rememberedCookieSeconds = 365 * 24 * 60 * 60;
 const reads = new Set(['config', 'me']);
 const writes = new Set(['otp/start', 'otp/verify', 'otp/finish', 'challenge', 'session', 'passkey/resolve', 'profile', 'wallet/refresh', 'logout', 'logout-all']);
 const privatePaths = new Set(['me', 'profile', 'wallet/refresh', 'logout', 'logout-all']);
+// Rate limits are per visitor, so pass on the client address that the trusted edge
+// recorded (WEB_CLIENT_IP_HEADER, e.g. x-forwarded-for). Set the API's TRUST_PROXY to 1.
+function clientAddress(request: NextRequest): Record<string, string> {
+  const header = process.env.WEB_CLIENT_IP_HEADER?.trim().toLowerCase();
+  const value = header && request.headers.get(header)?.split(',').at(-1)?.trim();
+  return value && /^[0-9a-f:.]{2,45}$/i.test(value) ? { 'X-Forwarded-For': value } : {};
+}
 const responseError = (message: string, status: number) => NextResponse.json({ error: { message } }, { status, headers: { 'cache-control': 'no-store' } });
 
 async function forward(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
@@ -39,7 +46,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   try {
     const upstream = await fetch(`${apiBase(process.env)}/auth/${path}`, {
       method: request.method, body, cache: 'no-store', signal: AbortSignal.timeout(25_000), redirect: 'error',
-      headers: { 'Content-Type': 'application/json', ...(privatePaths.has(path) && session ? { Authorization: `Bearer ${session}` } : {}) },
+      headers: { 'Content-Type': 'application/json', ...clientAddress(request), ...(privatePaths.has(path) && session ? { Authorization: `Bearer ${session}` } : {}) },
     });
     const data = await upstream.json();
     const response = NextResponse.json(
