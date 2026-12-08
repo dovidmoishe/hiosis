@@ -558,14 +558,9 @@ try {
     .getByRole("link", { name: "Match details", exact: true })
     .click();
   await audience
-    .getByRole("heading", { name: "Match 1 scheduled", exact: true })
+    .getByRole("heading", { level: 1, name: /Browser contenders/ })
     .waitFor();
-  await audience
-    .getByText(
-      "Verified results will appear here after the match is audited.",
-      { exact: true },
-    )
-    .waitFor();
+  await audience.getByText("scheduled", { exact: true }).waitFor();
   await rehearseTicket(anonymous, audience.url(), [team.id,team2.id]);
   assert.ok(!(await audience.content()).includes("PRIVATE17"));
   assert.equal(
@@ -621,7 +616,7 @@ try {
   );
   await audience.goto(`${origin}/broadcast/watch/${match.id}`);
   await audience
-    .getByRole("heading", { name: "Match 1 scheduled", exact: true })
+    .getByRole("heading", { level: 1, name: /Browser contenders/ })
     .waitFor();
   assert.ok(!(await audience.content()).includes("PRIVATE17"));
   // Present provider states without claiming an actual WebRTC broadcast. No real
@@ -782,10 +777,13 @@ try {
     .set({ state: "completed" })
     .where(eq(schema.matches.id, match.id));
   await audience.bringToFront();
+  const breakdown = audience.locator("details").filter({ has: audience.locator("summary", { hasText: "Score breakdown" }) });
+  await breakdown.locator("summary").click();
   await audience.getByText("Verified revision 2", { exact: true }).waitFor();
   await audience
     .getByRole("cell", { name: "qualified", exact: true })
     .waitFor();
+  await audience.locator("summary").filter({ hasText: /^Match details$/ }).click();
   await audience
     .getByText("No replay retained for this match.", { exact: true })
     .waitFor();
@@ -923,12 +921,13 @@ try {
     await audience.goto(`${origin}${route}`);
     if (route.startsWith("/matches/"))
       await audience
-        .getByRole("heading", { name: "Match result", exact: true })
+        .locator(".watch-scoreboard h1")
         .waitFor();
-    else if (route.startsWith(`/tournaments/${event.id}`))
-      await audience
-        .getByRole("heading", { name: "The rulebook", exact: true })
-        .waitFor();
+    else if (route.startsWith(`/tournaments/${event.id}`)) {
+      await audience.getByRole("navigation", { name: "Tournament sections" })
+        .getByRole("link", { name: "Event info" }).click();
+      await audience.getByRole("heading", { name: "The rulebook", exact: true }).waitFor();
+    }
     else
       await audience
         .getByRole("heading", { name: "The tournament circuit", exact: true })

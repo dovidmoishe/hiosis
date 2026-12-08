@@ -37,6 +37,7 @@ export async function rehearseTicket(context, url, teams) {
     let tx,
       unsigned,
       confirmed = true,
+      replayRequired = false,
       settled = false,
       cancelled = false;
     let browserKey,
@@ -48,10 +49,11 @@ export async function rehearseTicket(context, url, teams) {
         json: {
           teams,
           lineups: [[{ name: "Pilot", wallet: wallet.address }], null],
-          acceptingTrades: !settled && !cancelled,
+          replayRequired,
+          acceptingTrades: !replayRequired && !settled && !cancelled,
           matchState: cancelled ? "cancelled" : "scheduled",
           state: {
-            phase: settled ? "settled" : cancelled ? "proposed" : "open",
+            phase: settled ? "settled" : cancelled ? "proposed" : replayRequired ? "closed" : "open",
             distributed: settled,
             feeBps: 100,
             outcome: cancelled ? "void" : settled ? "yes" : null,
@@ -192,7 +194,15 @@ export async function rehearseTicket(context, url, teams) {
     });
     await page.route("**/market/position", (r) => {
       assert.equal(r.request().postDataJSON().walletAccountId, wallet.id);
-      return r.fulfill({ json: { cash: "45000000", yes: "2000000", no: "0" } });
+      const payout = cancelled
+        ? (broadcasts < 5 ? "964545" : "0")
+        : (broadcasts < 3 ? "9975124" : "0");
+      return r.fulfill({
+        json: {
+          cash: "45000000", yes: "2000000", no: "0",
+          ...(settled && { payout, playerShare: !cancelled && broadcasts < 4 ? "22500" : "0" }),
+        },
+      });
     });
     await page.route("**/api/auth/config", (r) =>
       r.fulfill({
@@ -282,6 +292,7 @@ export async function rehearseTicket(context, url, teams) {
       return pub;
     });
     const ticket = page.getByRole("region", { name: "Fixture market" });
+    const dialog = page.getByRole("dialog");
     await ticket.getByRole("link", { name: "Open trader view" }).click();
     await ticket.getByText("45 Test USDC", { exact: true }).waitFor();
     for (const width of [320, 390, 1440]) {
@@ -295,9 +306,9 @@ export async function rehearseTicket(context, url, teams) {
     }
     await ticket.getByLabel("Spend before fees (Test USDC)").fill("10");
     await ticket.getByRole("button", { name: "Review trade" }).click();
-    await ticket.getByText("10.1 Test USDC", { exact: true }).waitFor();
+    await dialog.getByText("10.1 Test USDC", { exact: true }).waitFor();
     assert.equal(broadcasts, 0);
-    await ticket
+    await dialog
       .getByRole("button", { name: "Confirm buy with Turnkey" })
       .click();
     await ticket.getByRole("button", { name: "Verify to continue" }).click();
@@ -310,34 +321,36 @@ export async function rehearseTicket(context, url, teams) {
     await ticket
       .getByRole("button", { name: "Sign in with a passkey" })
       .click();
-    await ticket
+    await dialog
       .getByRole("button", { name: "Confirm buy with Turnkey" })
       .waitFor();
     assert.equal(
-      await ticket.getByLabel("Spend before fees (Test USDC)").inputValue(),
+      await page.locator(".fixture-market input[inputmode=decimal]").inputValue(),
       "10",
     );
     assert.equal(preparedTrades, 2);
     assert.equal(broadcasts, 0);
-    await ticket
+    await dialog
       .getByRole("button", { name: "Confirm buy with Turnkey" })
       .click();
-    await ticket
+    await dialog
       .getByText("Trade confirmed.", { exact: true })
       .waitFor({ timeout: 20000 });
     assert.equal(broadcasts, 1);
     assert.ok(
       (
-        await ticket
+        await dialog
           .getByRole("link", { name: "View transaction" })
           .getAttribute("href")
       ).includes(signature),
     );
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state:"hidden"});
     confirmed = false;
     await ticket.getByRole("button", { name: "Sell", exact: true }).click();
     await ticket.getByLabel("Sell for, before fees (Test USDC)").fill("5");
     await ticket.getByRole("button", { name: "Review trade" }).click();
-    await ticket
+    await dialog
       .getByRole("button", { name: "Confirm sell with Turnkey" })
       .click();
     await ticket.getByText("Checking Devnet confirmation…").waitFor();
@@ -349,24 +362,31 @@ export async function rehearseTicket(context, url, teams) {
     assert.equal(broadcasts, 2);
     await page.reload();
     confirmed = true;
-    await ticket.getByText("Trade confirmed.", { exact: true }).waitFor();
+    await dialog.getByText("Trade confirmed.", { exact: true }).waitFor();
     assert.equal(broadcasts, 2);
+    replayRequired = true;
+    await page.reload();
+    await ticket.getByText("Draw. Your position carries into the replay. Trading stays closed.").waitFor();
+    assert.equal(await ticket.getByRole("button", { name: "Claim refund" }).count(), 0);
+    replayRequired = false;
     settled = true;
     await page.reload();
     await ticket.getByRole("button", { name: "Claim", exact: true }).click();
-    await ticket.getByText("You receive 9.975124 Test USDC.").waitFor();
-    await ticket
+    await dialog.getByText("9.975124 Test USDC", { exact: true }).waitFor();
+    await dialog
       .getByRole("button", { name: "Confirm claim with Turnkey" })
       .click();
-    await ticket.getByText("Claim confirmed.", { exact: true }).waitFor();
+    await dialog.getByText("Claim confirmed.", { exact: true }).waitFor();
+    await dialog.getByRole("button", {name:"Done"}).click();
     assert.equal(broadcasts, 3);
     await ticket.getByRole("button", { name: "Claim team share" }).click();
-    await ticket.getByText("You receive 0.0225 Test USDC.").waitFor();
-    await ticket
+    await dialog.getByText("0.0225 Test USDC", { exact: true }).waitFor();
+    await dialog
       .getByRole("button", { name: "Confirm team share with Turnkey" })
       .click();
-    await ticket.getByText("Claim confirmed.", { exact: true }).waitFor();
+    await dialog.getByText("Claim confirmed.", { exact: true }).waitFor();
     assert.equal(broadcasts, 4);
+    await dialog.getByRole("button", {name:"Done"}).click();
     cancelled = true;
     settled = false;
     await page.reload();
@@ -384,30 +404,40 @@ export async function rehearseTicket(context, url, teams) {
       await ticket.getByRole("button", { name: "Claim team share" }).count(),
       0,
     );
-    await ticket.getByText("You receive 0.964545 Test USDC.").waitFor();
+    await dialog.getByText("0.964545 Test USDC", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Confirm claim with Turnkey" }).waitFor();
     needsVerification = true;
     const beforeRenewal = preparedClaims;
-    await ticket
+    await dialog
       .getByRole("button", { name: "Confirm claim with Turnkey" })
       .click();
     await ticket.getByRole("button", { name: "Verify to continue" }).click();
     await ticket
       .getByRole("button", { name: "Sign in with a passkey" })
       .click();
-    await ticket.getByText("You receive 0.964545 Test USDC.").waitFor();
+    await dialog.getByText("0.964545 Test USDC", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Confirm claim with Turnkey" }).waitFor();
     assert.equal(preparedClaims, beforeRenewal + 1);
     assert.equal(broadcasts, 4);
-    await ticket
+    await dialog
       .getByRole("button", { name: "Confirm claim with Turnkey" })
       .click();
-    await ticket.getByText("Claim confirmed.", { exact: true }).waitFor();
-    const receipt = ticket.getByRole("link", { name: "View transaction" });
+    await dialog.getByText("Claim confirmed.", { exact: true }).waitFor();
+    const receipt = dialog.getByRole("link", { name: "View transaction" });
     const confirmedReceipt = await receipt.getAttribute("href");
+    await dialog.getByRole("button", {name:"Done"}).click();
     await page.reload();
-    await ticket.getByText("Claim confirmed.", { exact: true }).waitFor();
+    await ticket.getByRole("button", {name:"View receipt"}).click();
+    await dialog.getByText("Claim confirmed.", { exact: true }).waitFor();
     assert.equal(await receipt.getAttribute("href"), confirmedReceipt);
     assert.ok(confirmedReceipt.includes(signature));
+    await dialog.getByRole("button", {name:"Done"}).click();
     assert.equal(broadcasts, 5);
+    await ticket.getByText("Received in your wallet", { exact: true }).waitFor();
+    assert.equal(await ticket.getByRole("button", { name: "Claim refund" }).count(), 0);
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload();
+    await ticket.getByText("Nothing to claim", { exact: true }).waitFor();
   } catch (error) {
     console.error(
       (await page.locator(".fixture-market").allTextContents()).join(" "),

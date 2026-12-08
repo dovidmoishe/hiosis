@@ -3,7 +3,7 @@ import bs58 from "bs58";
 import { signMarketTrade, type Account } from "./auth-client";
 
 const rpc = new Connection(clusterApiUrl("devnet"), "confirmed");
-export type PendingTrade = { signature: string; lastValidBlockHeight: number; claim?: boolean };
+export type PendingTrade = { signature: string; lastValidBlockHeight: number; claim?: boolean; amount?: string; teamShare?: boolean };
 export async function submitTrade(
   account: Account,
   wallet: Account["wallet"]["accounts"][number],

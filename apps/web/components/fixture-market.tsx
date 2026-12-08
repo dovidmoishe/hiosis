@@ -1,6 +1,13 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   authRequest,
   AuthError,
@@ -23,6 +30,7 @@ type Market = {
   teams: string[];
   opening?: { opensAt: string; message: string } | null;
   scheduleReview?: boolean;
+  replayRequired?: boolean;
   acceptingTrades: boolean;
   matchState?: string;
   lineups?: ({ name: string }[] | null)[];
@@ -70,6 +78,37 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
     );
   return data;
 }
+function TransactionDialog({
+  title,
+  children,
+  dismiss,
+}: {
+  title: string;
+  children: ReactNode;
+  dismiss: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-labelledby={heading}
+      className={styles.dialog}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+    >
+      <h2 id={heading}>{title}</h2>
+      {children}
+    </dialog>
+  );
+}
 export function FixtureMarket({
   id,
   slots,
@@ -101,8 +140,11 @@ export function FixtureMarket({
   const [position, setPosition] = useState<Position>(null);
   const [loadStatus, setLoadStatus] = useState("loading");
   const [pending, setPending] = useState<PendingTrade | null>(null),
+    [receipt, setReceipt] = useState<PendingTrade | null>(null),
     [signature, setSignature] = useState(""),
     [refresh, setRefresh] = useState(0);
+  const [receiptOpen, setReceiptOpen] = useState(false);
+  const receiptButton = useRef<HTMLButtonElement>(null);
   const working = useRef(false);
   useEffect(() => {
     let active = true;
@@ -165,6 +207,13 @@ export function FixtureMarket({
                 ? "Transaction expired. Review a new quote."
                 : "Transaction failed. Review a new quote.",
           );
+          if (status === "confirmed" && pending) {
+            setReceipt(pending);
+            setReceiptOpen(
+              sessionStorage.getItem(storage + ":dismissed") !==
+                pending.signature,
+            );
+          }
           setPending(null);
           setRefresh((n) => n + 1);
           // A refresh can recheck the confirmed claim and restore its receipt.
@@ -203,7 +252,7 @@ export function FixtureMarket({
     Number(state.cutoff) * 1000 > now;
   const hasMarket = !!state;
   useEffect(() => {
-    if (!desk || !hasMarket) return;
+    if ((!desk && state?.phase !== "settled") || !hasMarket) return;
     let active = true;
     let reading = false;
     async function load() {
@@ -216,7 +265,7 @@ export function FixtureMarket({
         );
         const value =
           wallet && account.wallet.state === "ready"
-            ? await request<{ cash: string; yes: string; no: string }>(
+            ? await request<Extract<Position, { cash: string }>>(
                 base + "/position",
                 { walletAccountId: wallet.id },
               )
@@ -239,7 +288,7 @@ export function FixtureMarket({
       active = false;
       clearInterval(timer);
     };
-  }, [base, desk, hasMarket, refresh]);
+  }, [base, desk, hasMarket, refresh, state?.phase]);
   const claimable = state?.phase === "settled" && !!state.outcome;
   const voided = claimable && state.outcome === "void";
   const cancellationPending = market?.matchState === "cancelled" && !claimable;
@@ -248,6 +297,7 @@ export function FixtureMarket({
     setMessage("");
     setVerification(null);
     setSignature("");
+    setReceipt(null);
   }
   async function act(
     teamShare = false,
@@ -263,6 +313,8 @@ export function FixtureMarket({
       setMessage("Market status changed. Check the fixture before continuing.");
       return;
     }
+    setReceipt(null);
+    setSignature("");
     working.current = true;
     setBusy(true);
     setMessage("");
@@ -286,6 +338,8 @@ export function FixtureMarket({
           review.lastValidBlockHeight,
           (tx) => {
             tx.claim = !!review.claimAmount;
+            tx.amount = review.claimAmount;
+            tx.teamShare = teamShare;
             sessionStorage.setItem(storage, JSON.stringify(tx));
             broadcast = true;
             setPending(tx);
@@ -407,20 +461,106 @@ export function FixtureMarket({
     yes === null
       ? ["—", "—"]
       : [yes + "%", Number((100 - yes).toFixed(1)) + "%"];
+  const holding = position && typeof position === "object" ? position : null;
+  const redeemable =
+    holding?.payout ??
+    (holding && state?.outcome && state.outcome !== "void"
+      ? holding[state.outcome]
+      : undefined);
+  const playerOnly =
+    redeemable === "0" && !!holding?.playerShare && holding.playerShare !== "0";
+  const paidAmount =
+    receipt?.claim &&
+    message === "Claim confirmed." &&
+    !review &&
+    !playerOnly &&
+    redeemable === "0"
+      ? receipt.amount
+      : undefined;
+  const payoutAmount =
+    review?.claimAmount ??
+    pending?.amount ??
+    paidAmount ??
+    (playerOnly ? holding?.playerShare : redeemable);
+  const emptyPayout = payoutAmount === "0" && !paidAmount;
+  const statusText = pending ? "Checking Devnet confirmation…" : message;
+  const confirmed = receipt && !pending && message.endsWith(" confirmed.");
+  const transactionLink = signature && (
+    <a
+      href={"https://explorer.solana.com/tx/" + signature + "?cluster=devnet"}
+      target="_blank"
+      rel="noreferrer"
+    >
+      View transaction
+    </a>
+  );
+  function dismissReceipt() {
+    setReceiptOpen(false);
+    if (receipt)
+      sessionStorage.setItem(storage + ":dismissed", receipt.signature);
+    requestAnimationFrame(() => receiptButton.current?.focus());
+  }
+  const feedback = confirmed ? (
+    <button
+      type="button"
+      className={styles.receiptButton}
+      ref={receiptButton}
+      onClick={() => setReceiptOpen(true)}
+    >
+      View receipt
+    </button>
+  ) : (
+    (statusText || signature) && (
+      <div className={styles.feedback} role="status">
+        {statusText}
+        {transactionLink}
+      </div>
+    )
+  );
+  const fees = !voided &&
+    !cancellationPending &&
+    market?.lineups?.some(Boolean) && (
+      <details>
+        <summary>Team fee split</summary>
+        <p>
+          After the prize pool contribution, the winning lineup shares the team
+          fee equally.
+        </p>
+        {market.lineups.map(
+          (members, i) =>
+            members && (
+              <p key={market.teams[i]}>
+                <strong>
+                  {slots.find((s) => s.teamId === market.teams[i])?.name}
+                </strong>{" "}
+                · {members.map((p) => p.name).join(", ")} ·{" "}
+                {members.length === 1
+                  ? "Full team share"
+                  : "1/" + members.length + " each"}
+              </p>
+            ),
+        )}
+      </details>
+    );
   return (
     <section
-      className="fixture-market public-detail-section"
+      className={
+        desk
+          ? "fixture-market public-detail-section"
+          : "fixture-market watch-market"
+      }
       aria-label="Fixture market"
     >
       <div className="public-section-heading">
-        <h2>{desk ? "Market overview" : "Fixture market"}</h2>
-        <span>Devnet · Test USDC</span>
+        <h2>{desk ? "Market overview" : "Prediction market"}</h2>
+        {desk || !state ? (
+          <span>Devnet · Test USDC</span>
+        ) : (
+          <Link className={styles.deskLink} href={`/matches/${id}/trade`}>
+            Open trader view <span aria-hidden="true">↗</span>
+          </Link>
+        )}
       </div>
-      {!desk && state && (
-        <Link className={styles.deskLink} href={`/matches/${id}/trade`}>
-          Open trader view <span aria-hidden="true">↗</span>
-        </Link>
-      )}
       {market?.opening && (
         <p role="status">
           {market.opening.message}
@@ -441,29 +581,7 @@ export function FixtureMarket({
           {new Date(Number(state.cutoff) * 1000).toLocaleString()}
         </p>
       )}
-      {!voided && !cancellationPending && market?.lineups?.some(Boolean) && (
-        <details>
-          <summary>Team fee split</summary>
-          <p>
-            After the prize pool contribution, the winning lineup shares the
-            team fee equally.
-          </p>
-          {market.lineups.map(
-            (members, i) =>
-              members && (
-                <p key={market.teams[i]}>
-                  <strong>
-                    {slots.find((s) => s.teamId === market.teams[i])?.name}
-                  </strong>{" "}
-                  · {members.map((p) => p.name).join(", ")} ·{" "}
-                  {members.length === 1
-                    ? "Full team share"
-                    : "1/" + members.length + " each"}
-                </p>
-              ),
-          )}
-        </details>
-      )}
+      {desk && fees}
       {state && (
         <>
           {desk && (
@@ -477,14 +595,9 @@ export function FixtureMarket({
               cutoff={state.cutoff}
             />
           )}
-          {!desk && (
-            <p className="market-volume">
-              Volume {format(state.volume)} Test USDC
-            </p>
-          )}
           <div className={desk ? styles.workspace : undefined}>
             <div className={desk ? styles.panel : undefined}>
-              {desk && <h3>Trade ticket</h3>}
+              {desk && <h3>{claimable ? "Payout" : "Trade ticket"}</h3>}
               {verification?.step === "active" ? (
                 <AuthForm
                   walletVerification={{
@@ -499,7 +612,11 @@ export function FixtureMarket({
               ) : (
                 <fieldset
                   disabled={busy || !!pending || !!verification}
-                  className="market-fields"
+                  className={
+                    claimable && !desk
+                      ? "market-fields watch-claim"
+                      : "market-fields"
+                  }
                 >
                   <legend className="sr-only">Trade outcome tokens</legend>
                   {!claimable && !cancellationPending && (
@@ -552,83 +669,90 @@ export function FixtureMarket({
                           }}
                         />
                       </label>
-                      {review?.price && (
-                        <dl className="market-summary">
-                          <div>
-                            <dt>
-                              {selected} tokens{" "}
-                              {direction === "buy"
-                                ? "received (minimum)"
-                                : "sold (maximum)"}
-                            </dt>
-                            <dd>{format(review.limit)}</dd>
-                          </div>
-                          <div>
-                            <dt>Trading fee</dt>
-                            <dd>{format(review.price.fee)} Test USDC</dd>
-                          </div>
-                          <div>
-                            <dt>
-                              {direction === "buy"
-                                ? "Total cost"
-                                : "You receive"}
-                            </dt>
-                            <dd>{format(review.price.cash)} Test USDC</dd>
-                          </div>
-                        </dl>
-                      )}
                       <button
                         className="button"
                         disabled={!amount || !!pending || busy}
                         type="button"
                         onClick={() => void act()}
                       >
-                        {busy
-                          ? "Processing…"
-                          : review
-                            ? "Confirm " + direction + " with Turnkey"
-                            : "Review trade"}
+                        {busy ? "Processing…" : "Review trade"}
                       </button>
                     </>
                   ) : claimable ? (
                     <>
-                      <p>
-                        {voided
-                          ? "Match cancelled. Each YES or NO token redeems for 0.5 Test USDC. You can also reclaim your trading fees."
-                          : `${slots.find((s) => s.teamId === market?.teams[state.outcome === "yes" ? 0 : 1])?.name ?? (state.outcome === "yes" ? "YES" : "NO")} won.`}
-                      </p>
-                      {review?.claimAmount && (
-                        <p>
-                          You receive {format(review.claimAmount)} Test USDC.
-                        </p>
-                      )}
-                      <button
-                        className="button"
-                        type="button"
-                        disabled={busy || !!pending}
-                        onClick={() => void act()}
-                      >
-                        {busy
-                          ? "Processing…"
-                          : review?.claimAmount && !review.teamShare
-                            ? "Confirm claim with Turnkey"
+                      <div className={styles.payout}>
+                        <span>
+                          {paidAmount
+                            ? "Received in your wallet"
+                            : review?.teamShare || playerOnly
+                              ? "Player share"
+                              : voided
+                                ? "Refund"
+                                : emptyPayout
+                                  ? "Your position"
+                                  : desk
+                                    ? "Winning position"
+                                    : "Test USDC · Devnet"}
+                        </span>
+                        {emptyPayout ? (
+                          <strong>Nothing to claim</strong>
+                        ) : payoutAmount !== undefined ? (
+                          <strong>
+                            {format(payoutAmount)} <small>Test USDC</small>
+                          </strong>
+                        ) : (
+                          <strong>
+                            {voided
+                              ? "Refund available"
+                              : desk
+                                ? names[state.outcome === "yes" ? 0 : 1] +
+                                  " won"
+                                : "Payouts available"}
+                          </strong>
+                        )}
+                        {voided && !review && !paidAmount && !emptyPayout && (
+                          <small>
+                            0.5 per token, plus refundable trading fees.
+                          </small>
+                        )}
+                      </div>
+                      {redeemable !== "0" && !review?.teamShare && (
+                        <button
+                          className="button"
+                          type="button"
+                          disabled={busy || !!pending}
+                          onClick={() => void act()}
+                        >
+                          {busy
+                            ? "Processing…"
                             : voided
                               ? "Claim refund"
-                              : "Claim"}
-                      </button>
+                              : !desk && redeemable === undefined
+                                ? "Check payout"
+                                : "Claim"}
+                        </button>
+                      )}
                       {!voided &&
+                        !!holding?.playerShare &&
+                        holding.playerShare !== "0" &&
+                        !(
+                          receipt?.claim &&
+                          receipt.teamShare &&
+                          message === "Claim confirmed."
+                        ) &&
+                        (!review || review.teamShare) &&
                         state.distributed &&
                         market?.lineups?.[state.outcome === "yes" ? 0 : 1]
                           ?.length && (
                           <button
-                            className="button secondary"
+                            className={
+                              playerOnly ? "button" : "button secondary"
+                            }
                             type="button"
                             disabled={busy || !!pending}
                             onClick={() => void act(true)}
                           >
-                            {review?.teamShare
-                              ? "Confirm team share with Turnkey"
-                              : "Claim team share"}
+                            Claim team share
                           </button>
                         )}
                     </>
@@ -638,15 +762,18 @@ export function FixtureMarket({
                     </p>
                   ) : (
                     <p>
-                      Trading{" "}
-                      {state.phase === "open"
-                        ? "closed"
-                        : state.phase.replace("_", " ")}
-                      .
+                      {state.phase === "proposed"
+                        ? "Result received. Payouts open after the challenge period."
+                        : market?.replayRequired
+                          ? "Draw. Your position carries into the replay. Trading stays closed."
+                          : state.phase === "closed"
+                            ? "Trading closed. Waiting for the final result."
+                            : "Trading closed."}
                     </p>
                   )}
                 </fieldset>
               )}
+              {feedback}
               {verification?.step === "needed" && (
                 <button
                   type="button"
@@ -670,19 +797,88 @@ export function FixtureMarket({
           </div>
         </>
       )}
-      <div role="status">
-        {pending ? "Checking Devnet confirmation…" : message}
-      </div>
-      {signature && (
-        <a
-          href={
-            "https://explorer.solana.com/tx/" + signature + "?cluster=devnet"
+      {!desk && state && (
+        <details className="watch-market-details">
+          <summary>Market details</summary>
+          <div>
+            <p>Volume · {format(state.volume)} Test USDC</p>
+            {fees}
+          </div>
+        </details>
+      )}
+      {!state && feedback}
+      {review && (
+        <TransactionDialog
+          title={
+            review.price
+              ? direction === "buy"
+                ? "Review buy"
+                : "Review sell"
+              : review.teamShare
+                ? "Review player share"
+                : voided
+                  ? "Review refund"
+                  : "Review claim"
           }
-          target="_blank"
-          rel="noreferrer"
+          dismiss={() => setReview(null)}
         >
-          View transaction
-        </a>
+          {review?.price && (
+            <dl className="market-summary">
+              <div>
+                <dt>
+                  {selected} tokens{" "}
+                  {direction === "buy"
+                    ? "received (minimum)"
+                    : "sold (maximum)"}
+                </dt>
+                <dd>{format(review.limit)}</dd>
+              </div>
+              <div>
+                <dt>Trading fee</dt>
+                <dd>{format(review.price.fee)} Test USDC</dd>
+              </div>
+              <div>
+                <dt>{direction === "buy" ? "Total cost" : "You receive"}</dt>
+                <dd>{format(review.price.cash)} Test USDC</dd>
+              </div>
+            </dl>
+          )}
+          {review.claimAmount && <p>{format(review.claimAmount)} Test USDC</p>}
+          <div className={styles.dialogActions}>
+            <button
+              className="button secondary"
+              type="button"
+              onClick={() => setReview(null)}
+            >
+              Cancel
+            </button>
+            <button
+              className="button"
+              type="button"
+              disabled={busy || !!pending}
+              onClick={() => void act(!!review.teamShare)}
+            >
+              Confirm{" "}
+              {review.price
+                ? direction
+                : review.teamShare
+                  ? "team share"
+                  : "claim"}{" "}
+              with Turnkey
+            </button>
+          </div>
+        </TransactionDialog>
+      )}
+      {confirmed && receiptOpen && (
+        <TransactionDialog title={message} dismiss={dismissReceipt}>
+          {receipt.amount && <p>{format(receipt.amount)} Test USDC received</p>}
+          <div className={styles.dialogActions}>
+            {transactionLink}
+            <button type="button" className="button" onClick={dismissReceipt}>
+              Done
+            </button>
+          </div>
+        </TransactionDialog>
       )}
     </section>
   );

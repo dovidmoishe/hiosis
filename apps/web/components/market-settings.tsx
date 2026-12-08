@@ -48,11 +48,12 @@ export function MarketSettings({ id }: { id: string }) {
     };
   }, [id]);
   return (
-    <details className="catalogue-profile">
+    <details className="catalogue-profile fixture-settings">
       <summary>Fixture markets</summary>
+      {!loaded && !notice && <p role="status">Loading settings…</p>}
       {loaded && (
         <form
-          className="form-grid"
+          className="fixture-settings-form"
           onSubmit={async (e) => {
             e.preventDefault();
             const data = new FormData(e.currentTarget);
@@ -78,7 +79,7 @@ export function MarketSettings({ id }: { id: string }) {
             }
           }}
         >
-          <label>
+          <label className="fixture-switch">
             <input
               type="checkbox"
               name="enabled"
@@ -86,57 +87,64 @@ export function MarketSettings({ id }: { id: string }) {
             />{" "}
             Open fixture markets automatically
           </label>
-          <label>
-            Open before match
-            <select name="leadHours" defaultValue={settings?.leadHours ?? 72}>
-              <option value="72">3 days</option>
-              <option value="48">2 days</option>
-            </select>
-          </label>
-          <label>
-            Seed per fixture · Test USDC
-            <input
-              type="number"
-              name="seed"
-              required
-              min="1"
-              max="2147483647"
-              step="1"
-              defaultValue={settings?.seed}
-            />
-          </label>
-          <label>
-            Tournament budget · Test USDC
-            <input
-              type="number"
-              name="budget"
-              required
-              min="1"
-              max="2147483647"
-              step="1"
-              defaultValue={settings?.budget}
-            />
-          </label>
-          {settings && (
-            <p>
-              {Number(settings.committed).toLocaleString()} Test USDC committed
-              {settings.issue && " · " + settings.issue}
-            </p>
-          )}
-          {settings?.reviews.map((review) => (
-            <p key={review.id}>
-              <Link href={`/matches/${review.id}`}>Match {review.ordinal}</Link>{" "}
-              · Rescheduled after funding. Original cutoff{" "}
-              {new Date(review.cutoff).toLocaleString()}.
-            </p>
-          ))}
-          <button className="primary-button" disabled={busy}>
-            {busy ? "Saving…" : "Save market settings"}
-          </button>
+          <div className="fixture-funding">
+            <label>
+              Open before match
+              <select name="leadHours" defaultValue={settings?.leadHours ?? 72}>
+                <option value="72">3 days</option>
+                <option value="48">2 days</option>
+              </select>
+            </label>
+            <label>
+              Seed per fixture · Test USDC
+              <input
+                type="number"
+                name="seed"
+                required
+                min="1"
+                max="2147483647"
+                step="1"
+                defaultValue={settings?.seed}
+              />
+            </label>
+            <label>
+              Tournament budget · Test USDC
+              <input
+                type="number"
+                name="budget"
+                required
+                min="1"
+                max="2147483647"
+                step="1"
+                defaultValue={settings?.budget}
+              />
+            </label>
+          </div>
+          <div className="fixture-save">
+            {settings && (
+              <p>
+                {Number(settings.committed).toLocaleString()} Test USDC
+                committed
+                {settings.issue && " · " + settings.issue}
+              </p>
+            )}
+            {settings?.reviews.map((review) => (
+              <p key={review.id}>
+                <Link href={`/matches/${review.id}`}>
+                  Match {review.ordinal}
+                </Link>{" "}
+                · Rescheduled after funding. Original cutoff{" "}
+                {new Date(review.cutoff).toLocaleString()}.
+              </p>
+            ))}
+            <button className="button" disabled={busy}>
+              {busy ? "Saving…" : "Save market settings"}
+            </button>
+          </div>
         </form>
       )}
       {prize && (
-        <section aria-label="Tournament prize payout">
+        <section className="fixture-purse" aria-label="Tournament prize payout">
           <h3>Tournament prize payout</h3>
           <p>
             {prize.status === "paid"
@@ -150,8 +158,10 @@ export function MarketSettings({ id }: { id: string }) {
                   <li key={r.team}>
                     <Link href={`/teams/${r.team}`}>
                       Team in place {r.position}
-                    </Link>{" "}
-                    · {formatPrize(prize.amounts![i])} Test USDC
+                    </Link>
+                    <strong>
+                      {formatPrize(prize.amounts![i])} <small>Test USDC</small>
+                    </strong>
                   </li>
                 ))}
               </ol>
