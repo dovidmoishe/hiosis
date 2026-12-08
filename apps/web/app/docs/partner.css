@@ -1,0 +1,33 @@
+#nd-docs-layout {
+  background: #fff;
+  color: #252328;
+  --color-fd-background: #fff;
+  --color-fd-card: #fff;
+  --color-fd-secondary: #f7f7f8;
+  --color-fd-muted: #f5f4f6;
+  --color-fd-border: #e6e4e7;
+  --color-fd-accent: #f3eff1;
+  --color-fd-primary: #762f47;
+  --color-fd-muted-foreground: #605e67;
+}
+#nd-sidebar { background: #fbfafb; }
+.docs-wordmark { display: inline-flex; gap: .65rem; align-items: center; font-size: 1.25rem; font-weight: 800; letter-spacing: -.06em; }
+.docs-wordmark span { font-size: .82rem; font-weight: 550; letter-spacing: 0; color: #66616a; border-left: 1px solid #d8d4d8; padding-left: .65rem; }
+#nd-docs-layout article { min-width: 0; max-width: 50rem; }
+#nd-docs-layout article h1 { font: 780 clamp(2rem,4vw,2.65rem)/1.12 var(--font-ui), sans-serif; letter-spacing: -.045em; margin-bottom: .6rem; }
+#nd-docs-layout article > p { max-width: 61ch; font-size: 1.05rem; line-height: 1.65; color: #5d5963; }
+#nd-docs-layout .prose { font-size: .96rem; line-height: 1.75; overflow-wrap: anywhere; }
+#nd-docs-layout .prose h2 { font: 730 1.25rem/1.35 var(--font-ui), sans-serif; letter-spacing: -.025em; scroll-margin-top: 5rem; margin: 2.25rem 0 .6rem; }
+#nd-docs-layout .prose p { margin-block: .7rem; }
+#nd-docs-layout .prose li { margin-block: .55rem; }
+#nd-docs-layout .prose a:not([data-card]) { color: #762f47; text-underline-offset: 3px; }
+#nd-docs-layout .partner-guide-cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: 12px; }
+#nd-docs-layout [data-card] { grid-column: auto; padding: 1.25rem; text-decoration: none; background: white; border: 1px solid #ddd9de; border-radius: .8rem; }
+#nd-docs-layout [data-card]:hover { border-color: #9e7683; background: #fcfafb; }
+#nd-docs-layout [data-card] h3 { font-size: 1rem; font-weight: 720; }
+#nd-docs-layout [data-card] .not-prose:has(svg) { color: #762f47; background: #f7f1f3; box-shadow: none; }
+#nd-docs-layout .docs-endpoint { display: flex; align-items: baseline; gap: .65rem; flex-wrap: wrap; padding: .8rem 1rem; border: 1px solid #e2dfe2; border-radius: .6rem; }
+#nd-docs-layout .docs-endpoint strong { font: 700 .76rem/1.5 monospace; color: #136047; }
+#nd-docs-layout .docs-endpoint code { padding: 0; background: none; border: 0; }
+#nd-docs-layout pre { white-space: pre; overflow: auto; }
+.docs-group { display:block; margin-top:.9rem; color:#4f4951; font-size:.76rem; font-weight:740; }
