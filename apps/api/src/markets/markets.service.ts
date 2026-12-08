@@ -343,6 +343,12 @@ export class MarketsService {
     };
   }
   private async load(id: string) {
+    const visible = await this.database.db.execute(
+      sql`select 1 from matches m join tournaments t on t.id=m.tournament_id join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id
+      where m.id=${id} and ${publicEventVisible}`,
+    );
+    if (!visible.rows.length)
+      throw new NotFoundException('Published knockout fixture not found');
     const chain = await this.devnet();
     const { binding, live } = await this.market(id, chain);
     const {
