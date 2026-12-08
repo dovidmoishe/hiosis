@@ -1,27 +1,18 @@
 // Dedicated Devnet worker. The web/API processes never load the settlement keys.
 import 'dotenv/config';
 import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
-import {
-  Connection,
-  Keypair,
-  PublicKey,
-  Transaction,
-  TransactionInstruction,
-  sendAndConfirmTransaction,
-} from '@solana/web3.js';
-import { sql } from 'drizzle-orm';
+import { Keypair } from '@solana/web3.js';
+import { Client } from 'pg';
+import { databaseConfig } from '../../lib/db/config';
 import { DatabaseService } from '../../lib/db/database.service';
 import { PrizePaymentWorker } from './prize-payments';
-import { settlementResult } from './settlement-result';
 import { OpeningWorker } from './opening-worker';
 import { OpeningChain } from './opening-chain';
-import { MarketsService } from './markets.service';
-import { MarketClient, meta, createAta, ata, TOKEN } from './client';
+import { CLOSE_CHANNEL, MarketsService } from './markets.service';
+import { MarketClient, marketConnection, withTimeout } from './client';
+import { MarketSettlement, settlementConfig } from './settlement';
 
-function signer(name: string) {
-  const path = process.env[name];
-  if (!path) throw new Error('Missing ' + name);
+function signer(name: string, path: string) {
   const bytes: unknown = JSON.parse(readFileSync(path, 'utf8'));
   if (
     !Array.isArray(bytes) ||
@@ -33,24 +24,26 @@ function signer(name: string) {
     throw new Error('Invalid signer file for ' + name);
   return Keypair.fromSecretKey(Uint8Array.from(bytes as number[]));
 }
+const uuid = /^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 async function main() {
   if (process.env.NODE_ENV === 'production')
     throw new Error('Devnet worker only');
-  const creator = signer('MARKET_CREATOR_KEY_FILE');
-  const reviewer = signer('MARKET_REVIEWER_KEY_FILE');
-  const rpc = new Connection(process.env.MARKET_RPC_URL!, 'finalized');
+  const config = settlementConfig();
+  const creator = signer('MARKET_CREATOR_KEY_FILE', config.creatorKeyFile);
+  const reviewer = signer('MARKET_REVIEWER_KEY_FILE', config.reviewerKeyFile);
+  const rpc = marketConnection(config.rpcUrl, 'finalized');
   if (
-    (await rpc.getGenesisHash()) !==
+    (await withTimeout(rpc.getGenesisHash())) !==
       'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' ||
     creator.publicKey.equals(reviewer.publicKey) ||
-    creator.publicKey.toBase58() !== process.env.MARKET_CREATOR
+    !creator.publicKey.equals(config.creator)
   )
     throw new Error('Invalid Devnet settlement configuration');
   const chain = new MarketClient(
     rpc,
-    new PublicKey(process.env.MARKET_PROGRAM_ID!),
+    config.program,
     creator.publicKey,
-    new PublicKey(process.env.MARKET_TEST_USDC_MINT!),
+    config.mint,
   );
   const database = new DatabaseService();
   const markets = new MarketsService(database);
@@ -58,6 +51,13 @@ async function main() {
     database,
     markets,
     new OpeningChain(chain, creator, reviewer.publicKey),
+  );
+  const settlement = new MarketSettlement(
+    database,
+    markets,
+    chain,
+    creator,
+    reviewer,
   );
   const prizes = new PrizePaymentWorker(database, chain, creator, reviewer);
   let stopping = false;
@@ -67,132 +67,65 @@ async function main() {
   process.once('SIGINT', () => {
     stopping = true;
   });
+  // Close passes run one at a time; MarketsService.closeNow wakes one early.
+  let closing = Promise.resolve();
+  const close = (ids?: string[]) =>
+    (closing = closing
+      .then(() => settlement.closePass(ids))
+      .catch((error) =>
+        console.error(
+          'Market close pass failed',
+          error instanceof Error ? error.message : 'failed',
+        ),
+      ));
+  let listener: Client | undefined;
+  const listen = async () => {
+    if (listener || process.argv.includes('--once')) return;
+    const client = new Client(databaseConfig());
+    client.on('error', () => {
+      if (listener === client) listener = undefined;
+      void client.end().catch(() => undefined);
+    });
+    client.on('notification', ({ payload }) => {
+      if (payload && uuid.test(payload)) void close([payload]);
+    });
+    try {
+      await client.connect();
+      await client.query(`listen ${CLOSE_CHANNEL}`);
+      listener = client;
+    } catch {
+      console.error('Market close notifications unavailable; polling only');
+      await client.end().catch(() => undefined);
+    }
+  };
+  const guarded = async (label: string, work: () => Promise<unknown>) => {
+    try {
+      await work();
+    } catch (error) {
+      console.error(label, error instanceof Error ? error.message : 'failed');
+    }
+  };
   try {
     do {
-      await markets.prepareLineups();
-      await opening.tick();
-      const candidates = await database.db.execute<{ id: string }>(sql`
-        select m.id from matches m where (m.started_at is not null or m.scheduled_at <= now() or m.state not in ('scheduled','awaiting_attendance'))
-        and (select count(*) from match_participants p where p.match_id=m.id and (exists(select 1 from fixture_payout_wallets w where w.participant_id=p.id) or exists(select 1 from fixture_lineup_payouts l where l.participant_id=p.id)))=2
-        and not exists(select 1 from audit_events a where a.resource_id=m.id and a.action='market.distributed')`);
-      for (const { id } of candidates.rows) {
-        if (stopping) break;
-        try {
-          await database.db.transaction(async (tx) => {
-            // Result verification and appeals also lock this match before writing.
-            await tx.execute(
-              sql`select id from matches where id=${id} for update`,
-            );
-            const binding = await markets.binding(id, tx);
-            if (binding.acceptingTrades) return;
-            const live = await chain.read(binding);
-            if (!live || !live.state.reviewer.equals(reviewer.publicKey))
-              return;
-            const s = live.state;
-            const ix = (
-              actor: PublicKey,
-              data: Buffer,
-              rest: ReturnType<typeof meta>[] = [],
-            ) =>
-              new TransactionInstruction({
-                programId: chain.program,
-                keys: [
-                  meta(live.market, true),
-                  meta(actor, false, true),
-                  ...rest,
-                ],
-                data,
-              });
-            const send = (
-              instructions: TransactionInstruction[],
-              review = false,
-            ) =>
-              sendAndConfirmTransaction(
-                rpc,
-                new Transaction({ feePayer: creator.publicKey }).add(
-                  ...instructions,
-                ),
-                review ? [creator, reviewer] : [creator],
-                { commitment: 'finalized' },
-              );
-            let action: string;
-            let signature: string | null = null;
-            if (s.phase === 'settled') {
-              if (!s.outcome) return;
-              // The program ignores the team account for a void distribution.
-              const winner =
-                s.outcome === 'void'
-                  ? s.creator
-                  : s.wallets[s.outcome === 'yes' ? 0 : 1];
-              if (!s.distributed)
-                signature = await send([
-                  createAta(creator.publicKey, winner, s.collateral),
-                  ix(creator.publicKey, Buffer.from([10]), [
-                    meta(s.vault, true),
-                    meta(ata(s.creator, s.collateral), true),
-                    meta(ata(winner, s.collateral), true),
-                    meta(TOKEN),
-                    meta(live.pool, true),
-                    meta(live.prizes.vault, true),
-                  ]),
-                ]);
-              action = 'distributed';
-            } else if (['funded', 'open', 'paused'].includes(s.phase)) {
-              signature = await send([ix(creator.publicKey, Buffer.from([3]))]);
-              action = 'closed';
-            } else {
-              const result = await settlementResult(
-                tx,
-                id,
-                binding.matchState,
-                s,
-              );
-              if (!result) return;
-              const { side, revision } = result;
-              const payload = (tag: number) => {
-                const b = Buffer.alloc(10);
-                b[0] = tag;
-                b[1] = side === 'void' ? 2 : side === 'yes' ? 0 : 1;
-                b.writeBigUInt64LE(revision, 2);
-                return b;
-              };
-              if (revision > s.revision) {
-                const instructions =
-                  s.phase === 'proposed'
-                    ? [ix(reviewer.publicKey, Buffer.from([7]))]
-                    : [];
-                instructions.push(ix(creator.publicKey, payload(6)));
-                signature = await send(instructions, instructions.length > 1);
-                action = 'proposed';
-              } else if (
-                s.phase === 'proposed' &&
-                s.revision === revision &&
-                s.outcome === side &&
-                BigInt(Math.floor(Date.now() / 1000)) >= s.reviewUntil
-              ) {
-                signature = await send(
-                  [ix(reviewer.publicKey, payload(8))],
-                  true,
-                );
-                action = 'finalized';
-              } else return;
-            }
-            await tx.execute(sql`insert into audit_events(actor_kind,tournament_id,action,resource_type,resource_id,request_id,reason,after)
-              values('system',${binding.tournament},${'market.' + action},'match',${id},${randomUUID()},'Devnet settlement reconciliation',${JSON.stringify({ signature, market: live.market.toBase58() })}::jsonb)`);
-          });
-        } catch (error) {
-          console.error(
-            'Settlement retry',
-            id,
-            error instanceof Error ? error.message : 'failed',
-          );
-        }
-      }
-      if (!stopping) await prizes.tick();
+      await listen();
+      // Close first so a slow opening or settlement never delays it.
+      await close();
+      if (!stopping)
+        await guarded('Lineup preparation retry', () =>
+          markets.prepareLineups(),
+        );
+      if (!stopping)
+        await guarded('Market opening retry', () => opening.tick());
+      if (!stopping) await settlement.settlePass(() => stopping);
+      if (!stopping)
+        await guarded('Tournament payout retry', () => prizes.tick());
       if (!stopping && !process.argv.includes('--once'))
         await new Promise((resolve) => setTimeout(resolve, 15000));
     } while (!stopping && !process.argv.includes('--once'));
   } finally {
+    await closing;
+    await settlement.drain();
+    await listener?.end().catch(() => undefined);
     await database.onApplicationShutdown();
   }
 }

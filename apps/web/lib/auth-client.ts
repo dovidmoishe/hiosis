@@ -17,7 +17,7 @@ export async function authRequest<T>(path: string, input?: unknown): Promise<T> 
   try {
     response = await fetch(`/api/auth/${path}`, { method: input === undefined ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', headers: input === undefined ? {} : { 'Content-Type': 'application/json' }, body: input === undefined ? undefined : JSON.stringify(input), signal: AbortSignal.timeout(30_000) });
   } catch { throw new AuthError('Connection interrupted. Please try again.'); }
-  const data = await response.json();
+  const data = await response.json().catch(() => { throw new AuthError('Connection interrupted. Please try again.', response.ok ? 0 : response.status); });
   if (!response.ok) {
     const message = data.error?.message;
     throw new AuthError(typeof message === 'string' ? message : 'Unable to complete this request. Please try again.', response.status);

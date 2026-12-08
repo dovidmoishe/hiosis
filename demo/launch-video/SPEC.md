@@ -1,5 +1,7 @@
 # Hiosis launch film: "Every game has a crowd."
 
+Production brief for the launch film: goal, format, look, shot list, banned treatments, QA frames and honesty rules.
+
 GOAL:    a hackathon judge finishes knowing Hiosis gives any game, web2 or web3, an esports scene: it organises
          the tournament, streams the match, runs a prediction market on it, and pays the players from
          their performance. The web3 part is the money: markets and payouts settle on Solana. Automatic game results are a supporting feature, not the pitch.
@@ -12,7 +14,7 @@ LOOK:    Two worlds from the product itself.
          Hiosis (the new way): ground #f0efea (app canvas), surface #fffefa, ink #292323,
          action #35171d, accent #c92b3b only on the one word that matters.
          Riftfall: drawn by the game's own renderer (apps/web/public/riftfall/render.js) via
-         assets/riftfall/film.js, built from engine.js + render.js + a scripted driver (do not edit).
+         assets/riftfall/film.js, built from engine.js + render.js + a scripted driver (keep the game code unchanged).
          Display: Geist 800, 150-260 px, tracking -0.045em, line-height 0.9.
          Body: Geist 500, 34-44 px. Numbers, code, signatures: Geist Mono 500, tabular.
          No grain, no glow, no gradients beyond the game's sky.

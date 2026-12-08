@@ -114,7 +114,7 @@ export type MatchView = {
 };
 export const categoryLabel = (category: string) =>
   ({
-    official: "Official Immortalz",
+    official: "Official Hiosis",
     community: "Community-organised",
     publisher: "Game-organised",
   })[category] ?? "Tournament";

@@ -1,4 +1,5 @@
 'use client';
+import { message as errorText } from '@/lib/catalogue-client';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -61,7 +62,7 @@ export function VerifyStaff({onVerified}: {onVerified?:()=>void} = {}) {
       await post('verify', { challengeId: request.id, response: credential.toJSON() });
       router.refresh(); onVerified?.();
     } catch (error) {
-      setError(error instanceof DOMException && error.name === 'NotAllowedError' ? `Passkey approval did not finish. Open ${window.location.host} in the browser where you saved the passkey, or choose the device that holds it.` : error instanceof Error ? error.message : 'Unable to verify staff access. Try again.');
+      setError(error instanceof DOMException && error.name === 'NotAllowedError' ? `Passkey approval did not finish. Open ${window.location.host} in the browser where you saved the passkey, or choose the device that holds it.` : errorText(error));
     } finally { setBusy(false); }
   }
   const label = request

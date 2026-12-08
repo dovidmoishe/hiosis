@@ -1,3 +1,4 @@
+import { closeFixtureMarkets } from '../markets/close';
 import { gameSource } from '../results/game-source';
 import { PublicService } from '../public/public.service';
 import { isDeepStrictEqual } from 'node:util';
@@ -466,6 +467,10 @@ export class MatchOpsService {
           .update(s.stages)
           .set({ state: 'cancelled', version: current.stageVersion + 1 })
           .where(eq(s.stages.id, source.stageId));
+        await closeFixtureMarkets(
+          tx,
+          current.matches.map((old) => old.id),
+        );
         await this.audit(tx, a, e.id, 'draw_replaced', this.reason(i.reason), {
           sourceDrawId: source.id,
           replacementDrawId: draw.id,
@@ -1009,9 +1014,10 @@ export class MatchOpsService {
           .where(
             and(eq(s.matchStaff.matchId, m.id), isNull(s.matchStaff.revokedAt)),
           );
+        const connected = !!(await gameSource(tx, m.id));
         if (
           !roles.some((x) => x.capability === 'host') ||
-          (!gameSource(m.id) && !roles.some((x) => x.capability === 'audit')) ||
+          (!connected && !roles.some((x) => x.capability === 'audit')) ||
           (r.rules.broadcastRequired &&
             !roles.some((x) => x.capability === 'broadcast'))
         )
@@ -1087,6 +1093,8 @@ export class MatchOpsService {
         previousState: m.state,
         state,
       });
+      if (state === 'in_progress' || state === 'cancelled')
+        await closeFixtureMarkets(tx, [m.id]);
       await this.notice(tx, e.id, `match.${i.action}`, m.id);
       return { state };
     });

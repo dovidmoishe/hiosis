@@ -72,6 +72,7 @@ export class RecordsService {
       .select({ category: s.tournaments.category })
       .from(s.tournaments)
       .where(eq(s.tournaments.id, id));
+    if (!event) throw new NotFoundException('Tournament not found');
     const issuers = await this.database.db
       .select()
       .from(s.achievementIssuers)

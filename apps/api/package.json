@@ -18,7 +18,7 @@
     "market:settle": "node dist/src/markets/settlement-worker.js",
     "worker": "node --require ts-node/register src/infrastructure/worker.ts",
     "worker:prod": "node dist/src/infrastructure/worker.js",
-    "test:db": "tsx --test test/db.integration.test.ts",
+    "test:db": "tsx --test test/db.integration.test.ts test/worker-resilience.integration.test.ts test/markets-unit.test.ts test/markets-settlement.test.ts",
     "format": "prettier --write \"{src,lib,test}/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",

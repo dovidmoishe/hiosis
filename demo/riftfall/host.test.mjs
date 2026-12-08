@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -31,11 +31,23 @@ test(
       }
       if (
         req.url === '/matches/' + fixture + '/game-events/finish' &&
-        req.method === 'POST' &&
-        req.headers['x-game-key'] === secret
+        req.method === 'POST'
       ) {
         let body = '';
         for await (const chunk of req) body += chunk;
+        const timestamp = req.headers['x-game-timestamp'];
+        const key = createHash('sha256').update(secret).digest();
+        if (
+          Math.abs(Date.now() / 1000 - Number(timestamp)) > 300 ||
+          req.headers['x-game-signature'] !==
+            createHmac('sha256', key)
+              .update(timestamp + '.' + body)
+              .digest('hex')
+        ) {
+          res.writeHead(401);
+          res.end('{}');
+          return;
+        }
         finishes.push(JSON.parse(body));
         if (finishes.length === 1) res.writeHead(503);
         res.end(JSON.stringify({ status: 'published' }));
@@ -91,7 +103,9 @@ test(
       assert.equal(finishes.length, 2);
       assert.deepEqual(finishes[1], finishes[0]);
       assert.deepEqual(finishes[0].teams, teams);
-      assert.deepEqual(finishes[0].stocks, [2, 0]);
+      assert.deepEqual(finishes[0].scores, [2, 0]);
+      assert.deepEqual(finishes[0].detail, { remainingLives: [2, 0] });
+      assert.equal(finishes[0].stocks, undefined);
       assert.equal(finishes[0].outcome, 'first');
       assert.equal((await post('start')).status, 409);
     } finally {

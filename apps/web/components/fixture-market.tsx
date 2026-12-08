@@ -15,6 +15,7 @@ import {
   type Account,
 } from "@/lib/auth-client";
 import type { PublicSlot } from "@/lib/public-types";
+import { fetchJson } from "@/lib/catalogue-client";
 import type { PendingTrade } from "@/lib/market-wallet";
 
 import { AuthForm } from "./auth-form";
@@ -60,15 +61,15 @@ type Review = Omit<Prepared, "price"> & {
   expires: number;
 };
 const unit = 1000000n;
+const slippage = 1n;
 async function request<T>(url: string, body?: unknown): Promise<T> {
-  const response = await fetch(url, {
+  const { response, data } = await fetchJson<T>(url, {
     method: body ? "POST" : "GET",
     cache: "no-store",
     signal: AbortSignal.timeout(15000),
     headers: body ? { "Content-Type": "application/json" } : {},
     body: body ? JSON.stringify(body) : undefined,
   });
-  const data = await response.json();
   if (!response.ok)
     throw new AuthError(
       typeof data.error?.message === "string"
@@ -78,6 +79,7 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
     );
   return data;
 }
+class SignedOut extends Error {}
 function TransactionDialog({
   title,
   children,
@@ -136,9 +138,11 @@ export function FixtureMarket({
       teamShare: boolean;
       wallet?: string;
       email?: string;
-    } | null>(null);
+    } | null>(null),
+    [signedOut, setSignedOut] = useState(false);
   const [position, setPosition] = useState<Position>(null);
-  const [loadStatus, setLoadStatus] = useState("loading");
+  const [loadStatus, setLoadStatus] = useState("loading"),
+    [reconnecting, setReconnecting] = useState(false);
   const [pending, setPending] = useState<PendingTrade | null>(null),
     [receipt, setReceipt] = useState<PendingTrade | null>(null),
     [signature, setSignature] = useState(""),
@@ -155,15 +159,16 @@ export function FixtureMarket({
           setNow(Date.now());
           setMarket(m);
           setLoadStatus("ready");
+          setReconnecting(false);
         }
       } catch (error) {
-        if (active) {
+        if (!active) return;
+        if (error instanceof AuthError && error.status === 404) {
           setMarket(null);
-          setLoadStatus(
-            error instanceof AuthError && error.status === 404
-              ? "missing"
-              : "error",
-          );
+          setLoadStatus("missing");
+        } else {
+          setReconnecting(true);
+          setLoadStatus((s) => (s === "ready" ? s : "error"));
         }
       }
     };
@@ -296,6 +301,7 @@ export function FixtureMarket({
     setReview(null);
     setMessage("");
     setVerification(null);
+    setSignedOut(false);
     setSignature("");
     setReceipt(null);
   }
@@ -319,6 +325,7 @@ export function FixtureMarket({
     setBusy(true);
     setMessage("");
     setVerification(null);
+    setSignedOut(false);
     let broadcast = false;
     try {
       if (
@@ -347,7 +354,11 @@ export function FixtureMarket({
           },
         );
       } else {
-        const account = await authRequest<Account>("me");
+        const account = await authRequest<Account>("me").catch((error) => {
+          if (error instanceof AuthError && error.status === 401)
+            throw new SignedOut();
+          throw error;
+        });
         const wallet = account.wallet.accounts.find(
           (w) => w.network === "devnet",
         );
@@ -393,25 +404,36 @@ export function FixtureMarket({
           Math.floor(Date.now() / 1000) + 45,
           Number(state.cutoff),
         );
+        const tokens = BigInt(quote.tokens);
+        const limit = (
+          direction === "buy"
+            ? (tokens * (100n - slippage)) / 100n
+            : (tokens * (100n + slippage) + 99n) / 100n
+        ).toString();
         const prepared = await request<Prepared>(base + "/transaction", {
           ...order,
           walletAccountId: wallet.id,
-          limit: quote.tokens,
+          limit,
           expiry: String(expires),
         });
-        setReview({
-          ...prepared,
-          account,
-          wallet,
-          limit: quote.tokens,
-          expires,
-        });
+        setReview({ ...prepared, account, wallet, limit, expires });
       }
     } catch (e) {
+      if (e instanceof Error && e.name === "TradeRejected") {
+        broadcast = false;
+        sessionStorage.removeItem(storage);
+        setPending(null);
+        setSignature("");
+      }
       if (!broadcast) {
         setReview(null);
         setMessage(e instanceof Error ? e.message : "Trade unavailable.");
-        if (
+        if (e instanceof SignedOut) {
+          setSignedOut(true);
+          setMessage(
+            "Sign in to trade. New here? Create an account to get a Devnet wallet.",
+          );
+        } else if (
           e instanceof WalletVerificationRequired ||
           (e instanceof AuthError && e.status === 401)
         ) {
@@ -561,6 +583,11 @@ export function FixtureMarket({
           </Link>
         )}
       </div>
+      {reconnecting && market && (
+        <p role="status" className="public-review-note">
+          Reconnecting…
+        </p>
+      )}
       {market?.opening && (
         <p role="status">
           {market.opening.message}
@@ -785,6 +812,22 @@ export function FixtureMarket({
                   Verify to continue
                 </button>
               )}
+              {signedOut && (
+                <div className={styles.dialogActions}>
+                  <Link
+                    className="button"
+                    href={{
+                      pathname: "/sign-in",
+                      query: { next: desk ? `/matches/${id}/trade` : `/matches/${id}` },
+                    }}
+                  >
+                    Sign in
+                  </Link>
+                  <Link className="button secondary" href="/sign-up">
+                    Create account
+                  </Link>
+                </div>
+              )}
             </div>
             {desk && (
               <WalletPosition
@@ -826,10 +869,14 @@ export function FixtureMarket({
             <dl className="market-summary">
               <div>
                 <dt>
-                  {selected} tokens{" "}
-                  {direction === "buy"
-                    ? "received (minimum)"
-                    : "sold (maximum)"}
+                  {selected} tokens {direction === "buy" ? "received" : "sold"}
+                </dt>
+                <dd>{format(review.price.tokens)}</dd>
+              </div>
+              <div>
+                <dt>
+                  {direction === "buy" ? "Minimum received" : "Maximum sold"} ·{" "}
+                  {String(slippage)}% slippage tolerance
                 </dt>
                 <dd>{format(review.limit)}</dd>
               </div>

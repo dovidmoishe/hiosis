@@ -1,5 +1,7 @@
 import {
+  Injectable,
   Module,
+  OnApplicationBootstrap,
   Controller,
   Get,
   Post,
@@ -37,7 +39,9 @@ import {
   type PrincipalRequest,
 } from '../common/principal';
 import { ResultsService } from './results.service';
-import { GameEventsController } from './game-events';
+import { GameEventsController, GameSignatureGuard } from './game-events';
+import { parseGameSources, seedGameSources } from './game-source';
+import { DatabaseService } from '../../lib/db/database.service';
 
 class ScoreDto {
   @IsUUID() participantId!: string;
@@ -86,10 +90,24 @@ class ResultsController {
     return this.service.command(principal(r), b);
   }
 }
+// GAME_RESULT_SOURCES is an optional bootstrap seed; the database is authoritative.
+@Injectable()
+class GameSourceSeed implements OnApplicationBootstrap {
+  private readonly seeds = parseGameSources(process.env.GAME_RESULT_SOURCES);
+  constructor(private readonly database: DatabaseService) {}
+  onApplicationBootstrap() {
+    return seedGameSources(this.database, this.seeds);
+  }
+}
 @Module({
   imports: [DatabaseModule, AdminModule, AccessModule, EligibilityModule],
   controllers: [ResultsController, GameEventsController],
-  providers: [ResultsService, PrincipalGuard],
+  providers: [
+    ResultsService,
+    PrincipalGuard,
+    GameSignatureGuard,
+    GameSourceSeed,
+  ],
   exports: [ResultsService],
 })
 export class ResultsModule {}

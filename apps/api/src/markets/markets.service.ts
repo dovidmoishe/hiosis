@@ -1,3 +1,4 @@
+import { closeFixtureMarkets } from './close';
 import {
   BadRequestException,
   ConflictException,
@@ -6,22 +7,34 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { Connection, PublicKey } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import { sql } from 'drizzle-orm';
 import { DatabaseService } from '../../lib/db/database.service';
 import { openingTerms, openingNotice } from './opening-worker';
 import { lineupCommitment } from './lineup';
 import { fixtureLineupPayouts } from '../../lib/db/schema';
 import { publicEventVisible } from '../public/visibility';
-import { MarketClient, quote, TradeUnavailable, type Order } from './client';
+import {
+  MarketClient,
+  marketConnection,
+  quote,
+  TradeUnavailable,
+  type Order,
+} from './client';
+
+type Db = Pick<DatabaseService['db'], 'execute'>;
 
 const publicParticipants = sql`from matches m join tournaments t on t.id=m.tournament_id
 join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id
 join stages st on st.id=m.stage_id join match_participants mp on mp.match_id=m.id
 join entries e on e.id=mp.entry_id join teams tm on tm.id=e.team_id`;
-const eligible = sql`st.format='single_elimination' and ${publicEventVisible}
+const drawn = sql`st.format='single_elimination'
 and exists(select 1 from draw_slots ds join draw_revisions dr on dr.id=ds.draw_revision_id
 where ds.match_id=m.id and dr.published_at is not null and dr.superseded_at is null)`;
+const eligible = sql`${drawn} and ${publicEventVisible}`;
+// Requires aliases m (matches) and t (tournaments).
+export const acceptingTrades = sql`(m.state in ('scheduled','awaiting_attendance') and m.started_at is null and m.scheduled_at>now() and t.state not in ('cancelled','archived','completed')) is true`;
+export { CLOSE_CHANNEL } from './close';
 function jsonSafe<T>(value: T): unknown {
   return JSON.parse(
     JSON.stringify(value, (_, v: unknown) =>
@@ -46,7 +59,7 @@ function client() {
       'Devnet fixture markets are not configured',
     );
   return new MarketClient(
-    new Connection(MARKET_RPC_URL, 'confirmed'),
+    marketConnection(MARKET_RPC_URL, 'confirmed'),
     new PublicKey(MARKET_PROGRAM_ID),
     new PublicKey(MARKET_CREATOR),
     new PublicKey(MARKET_TEST_USDC_MINT),
@@ -215,10 +228,86 @@ export class MarketsService {
     });
     return authority.toBase58();
   }
-  async binding(
+  // Asks the settlement worker to close the fixture's market now. Inside a
+  // transaction the notification is delivered only after commit.
+  async closeNow(matchId: string, db: Db = this.database.db) {
+    await closeFixtureMarkets(db, [matchId]);
+  }
+  // A funded market keeps the teams and wallets it was funded with, even after
+  // the draw is replaced or a payout wallet changes. Trading additionally
+  // requires the current published draw to still match those terms.
+  async market(
     fixture: string,
-    db: Pick<DatabaseService['db'], 'execute'> = this.database.db,
+    chain: MarketClient,
+    db: Db = this.database.db,
   ) {
+    return (
+      (await this.funded(fixture, chain, db)) ?? {
+        binding: await this.binding(fixture, db),
+        live: null,
+      }
+    );
+  }
+  async funded(
+    fixture: string,
+    chain: MarketClient,
+    db: Db = this.database.db,
+    visible = true,
+  ) {
+    const [match] = (
+      await db.execute<{
+        tournament: string;
+        matchState: string;
+        acceptingTrades: boolean;
+      }>(sql`select m.tournament_id as tournament,m.state as "matchState",${acceptingTrades} as "acceptingTrades"
+      from matches m join tournaments t on t.id=m.tournament_id join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id
+      where m.id=${fixture} ${visible ? sql`and ${publicEventVisible}` : sql``}`)
+    ).rows;
+    if (!match)
+      throw new NotFoundException('Published knockout fixture not found');
+    let live: Awaited<ReturnType<MarketClient['readMarket']>>;
+    try {
+      live = await chain.readMarket(fixture.toLowerCase(), match.tournament);
+    } catch {
+      throw new ServiceUnavailableException(
+        'Unable to verify fixture market against Solana',
+      );
+    }
+    if (!live) return null;
+    const teams = live.state.teams;
+    const rows = (
+      await db.execute<{
+        team: string;
+        position: number;
+        members: { wallet: string; name: string }[] | null;
+        drawn: boolean;
+      }>(sql`select tm.id as team,mp.position,lp.members,(${drawn}) is true as drawn
+      from matches m join stages st on st.id=m.stage_id join match_participants mp on mp.match_id=m.id
+      join entries e on e.id=mp.entry_id join teams tm on tm.id=e.team_id
+      left join fixture_lineup_payouts lp on lp.participant_id=mp.id
+      where m.id=${fixture} order by mp.position`)
+    ).rows;
+    const current =
+      rows.length === 2 &&
+      rows.every(
+        (r, i) => r.drawn && r.position === i + 1 && r.team === teams[i],
+      );
+    return {
+      binding: {
+        fixture: fixture.toLowerCase(),
+        tournament: match.tournament,
+        teams,
+        lineups: teams.map(
+          (t) => rows.find((r) => r.team === t)?.members ?? null,
+        ),
+        wallets: live.state.wallets.map((w) => w.toBase58()),
+        matchState: match.matchState,
+        acceptingTrades: match.acceptingTrades && current,
+      },
+      live,
+    };
+  }
+  async binding(fixture: string, db: Db = this.database.db) {
     const rows = (
       await db.execute<{
         tournament: string;
@@ -228,7 +317,7 @@ export class MarketsService {
         address: string | null;
         matchState: string;
         acceptingTrades: boolean;
-      }>(sql`select m.tournament_id as tournament,tm.id as team,mp.position,coalesce(lp.authority,a.address) as address,lp.members,m.state as "matchState", (m.state in ('scheduled','awaiting_attendance') and m.started_at is null and m.scheduled_at>now() and t.state not in ('cancelled','archived','completed')) is true as "acceptingTrades" ${publicParticipants}
+      }>(sql`select m.tournament_id as tournament,tm.id as team,mp.position,coalesce(lp.authority,a.address) as address,lp.members,m.state as "matchState", ${acceptingTrades} as "acceptingTrades" ${publicParticipants}
    left join fixture_lineup_payouts lp on lp.participant_id=mp.id left join fixture_payout_wallets fw on fw.participant_id=mp.id left join wallet_accounts a on a.id=fw.wallet_account_id
    where m.id=${fixture} and ${eligible} order by mp.position`)
     ).rows;
@@ -254,20 +343,13 @@ export class MarketsService {
     };
   }
   private async load(id: string) {
-    const binding = await this.binding(id),
-      chain = await this.devnet();
+    const chain = await this.devnet();
+    const { binding, live } = await this.market(id, chain);
     const {
       market: [address],
       pool: [pool],
     } = chain.addresses(binding.fixture, binding.tournament);
-    try {
-      const live = await chain.read(binding);
-      return { binding, chain, address, pool, live };
-    } catch {
-      throw new ServiceUnavailableException(
-        'Unable to verify fixture market against Solana',
-      );
-    }
+    return { binding, chain, address, pool, live };
   }
   async inspect(id: string) {
     const terms = await openingTerms(this.database.db, id);
@@ -404,14 +486,13 @@ export class MarketsService {
     }
   }
   async claim(id: string, user: string, accountId: string, teamShare = false) {
-    const binding = await this.binding(id);
     const wallet = await this.wallet(user, accountId);
     const chain = await this.devnet();
+    const { binding, live } = await this.market(id, chain);
     try {
       const holder = new PublicKey(wallet.address);
       let prepared: Awaited<ReturnType<MarketClient['claimTransaction']>>;
       if (teamShare) {
-        const live = await chain.read(binding);
         const lineup = binding.lineups[live?.state.outcome === 'yes' ? 0 : 1];
         if (!lineup)
           throw new TradeUnavailable('This fixture has no player fee split');
@@ -445,11 +526,11 @@ export class MarketsService {
     limit: bigint,
     expiry: bigint,
   ) {
-    const binding = await this.binding(id);
-    if (!binding.acceptingTrades)
-      throw new ConflictException('Fixture is no longer scheduled');
     const wallet = await this.wallet(user, accountId);
     const chain = await this.devnet();
+    const { binding } = await this.market(id, chain);
+    if (!binding.acceptingTrades)
+      throw new ConflictException('Fixture is no longer scheduled');
     try {
       const { transaction, price, slot, lastValidBlockHeight } =
         await chain.tradeTransaction(

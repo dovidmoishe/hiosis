@@ -60,7 +60,7 @@ The v0 build target is supported by the pinned LiteSVM runner. LiteSVM provision
 
 ## Tournament grand prize
 
-Create one prize pool for each official tournament using its 16-byte UUID and the official creator. The pool PDA seeds are `["prizes", creator pubkey, tournament UUID bytes]`. At creation the organiser supplies five positive rank weights totaling 10,000 basis points and an independent reviewer. Publish these terms before funding fixtures.
+Create one prize pool for each official tournament using its 16-byte UUID and the official creator. The pool PDA seeds are `["prizes", creator pubkey, tournament UUID bytes]`. At creation the pool creator supplies five positive rank weights totaling 10,000 basis points and an independent reviewer. The Hiosis API sets these from `MARKET_PRIZE_SHARES_BPS` (equal 2,000 bp shares by default), together with `MARKET_FEE_BPS`, `MARKET_TEAM_SHARE_BPS` and `MARKET_REVIEW_SECONDS`. Publish these terms before funding fixtures.
 
 | Instruction | First two accounts | Remaining accounts in order |
 | --- | --- | --- |

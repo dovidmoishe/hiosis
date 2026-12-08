@@ -1,3 +1,4 @@
+import { closeFixtureMarkets } from '../markets/close';
 import { MatchOpsService } from '../match-ops/match-ops.service';
 import { PublicService } from '../public/public.service';
 import {
@@ -875,6 +876,21 @@ export class CompetitionsService {
           now >= e.registrationClosesAt
         )
           throw new ConflictException('Outside registration window');
+        const [reopens] = await tx
+          .select({ n: sql<number>`count(*)::int` })
+          .from(s.auditEvents)
+          .where(
+            and(
+              eq(s.auditEvents.resourceType, 'tournament'),
+              eq(s.auditEvents.resourceId, e.id),
+              eq(s.auditEvents.action, 'competition.open'),
+              sql`${s.auditEvents.createdAt}>clock_timestamp()-interval '1 hour'`,
+            ),
+          );
+        if (reopens.n >= 3)
+          throw new ConflictException(
+            'Registration was reopened too often; try again later',
+          );
         state = 'registration_open';
         changes.registrationClosedAt = null;
       } else if (i.action === 'close') {
@@ -984,6 +1000,13 @@ export class CompetitionsService {
               eq(s.matches.tournamentId, e.id),
               sql`${s.matches.state} not in ('completed','cancelled')`,
             ),
+          )
+          .returning({ id: s.matches.id })
+          .then((rows) =>
+            closeFixtureMarkets(
+              tx,
+              rows.map((r) => r.id),
+            ),
           );
         await tx
           .update(s.stages)
@@ -1036,7 +1059,7 @@ export class CompetitionsService {
         );
       if (['publish', 'open'].includes(i.action))
         await tx.execute(
-          sql`insert into notifications(user_id,game_id,tournament_id,type,payload,essential,dedupe_key) select p.user_id,${e.gameId},${e.id},${i.action === 'publish' ? 'competition.published' : 'competition.registration_open'},'{}'::jsonb,false,${`event:${e.id}:${i.action}:${e.version + 1}`} from player_game_profiles p join users u on u.id=p.user_id where p.game_id=${e.gameId} and u.disabled_at is null and u.anonymised_at is null on conflict do nothing`,
+          sql`insert into notifications(user_id,game_id,tournament_id,type,payload,essential,dedupe_key) select p.user_id,${e.gameId},${e.id},${i.action === 'publish' ? 'competition.published' : 'competition.registration_open'},'{}'::jsonb,false,${`event:${e.id}:${i.action}`} from player_game_profiles p join users u on u.id=p.user_id where p.game_id=${e.gameId} and u.disabled_at is null and u.anonymised_at is null on conflict do nothing`,
         );
       await tx
         .update(s.tournaments)
@@ -1436,6 +1459,7 @@ export class CompetitionsService {
           .from(s.auditEvents)
           .where(
             and(
+              eq(s.auditEvents.resourceType, 'tournament'),
               eq(s.auditEvents.resourceId, e.id),
               eq(s.auditEvents.action, 'competition.applied'),
               sql`${s.auditEvents.after}->>'applicationId'=${app.id}`,

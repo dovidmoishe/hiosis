@@ -596,6 +596,34 @@ export function TeamsWorkspace({ hasSession }: { hasSession: boolean }) {
                   Leave team
                 </button>
               )}
+              {selected.owner && selected.team.state === "inactive" && (
+                <details>
+                  <summary>
+                    Disband team
+                    <DisclosureIcon />
+                  </summary>
+                  <p>
+                    Ends every membership and archives the team so its players
+                    can join or create another team. History is preserved.
+                  </p>
+                  <form
+                    className="auth-fields"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void act({
+                        action: "disband",
+                        ...base,
+                        reason: new FormData(e.currentTarget).get("reason"),
+                      });
+                    }}
+                  >
+                    {reason}
+                    <button className="button secondary" disabled={busy}>
+                      Disband team
+                    </button>
+                  </form>
+                </details>
+              )}
               <details>
                 <summary>
                   Readiness & requirements

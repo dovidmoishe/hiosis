@@ -1,8 +1,34 @@
-import { Connection, Transaction, clusterApiUrl } from "@solana/web3.js";
+import {
+  Connection,
+  SendTransactionError,
+  Transaction,
+  clusterApiUrl,
+} from "@solana/web3.js";
 import bs58 from "bs58";
 import { signMarketTrade, type Account } from "./auth-client";
 
 const rpc = new Connection(clusterApiUrl("devnet"), "confirmed");
+export class TradeRejected extends Error {
+  name = "TradeRejected";
+}
+const rejections: [RegExp, string][] = [
+  [/insufficient funds/i, "Not enough Test USDC in your wallet for this trade."],
+  [
+    /insufficient lamports|no record of a prior credit/i,
+    "Your wallet needs Devnet SOL to pay the network fee.",
+  ],
+  [/custom program error: 0x3\b/i, "The price moved past your limit. Review a new quote."],
+  [/custom program error: 0x2\b|blockhash not found/i, "Quote expired. Review a new quote."],
+  [/custom program error: 0x1\b/i, "Trading is closed for this market."],
+  [/custom program error: 0x4\b/i, "Payouts open after the challenge period."],
+];
+function rejection(error: SendTransactionError) {
+  const detail = [error.message, ...(error.logs ?? [])].join("\n");
+  return new TradeRejected(
+    rejections.find(([pattern]) => pattern.test(detail))?.[1] ??
+      "Devnet rejected the transaction. Review a new quote.",
+  );
+}
 export type PendingTrade = { signature: string; lastValidBlockHeight: number; claim?: boolean; amount?: string; teamShare?: boolean };
 export async function submitTrade(
   account: Account,
@@ -42,10 +68,15 @@ export async function submitTrade(
   };
   // Persist before broadcast: a lost RPC response can still mean the trade landed.
   persist(pending);
-  await rpc.sendRawTransaction(signedBytes, {
-    preflightCommitment: "confirmed",
-    maxRetries: 3,
-  });
+  try {
+    await rpc.sendRawTransaction(signedBytes, {
+      preflightCommitment: "confirmed",
+      maxRetries: 3,
+    });
+  } catch (error) {
+    // Preflight rejected it, so it never reached the network.
+    throw error instanceof SendTransactionError ? rejection(error) : error;
+  }
 }
 export async function tradeStatus(trade: PendingTrade) {
   const status = (

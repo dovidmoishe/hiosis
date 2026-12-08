@@ -4,7 +4,7 @@ export const guides = [
     title: "Overview",
     description: "Connect a game to Hiosis.",
     content:
-      "Getting started, supported games, knockout format, two stocks, eligibility, local API base.",
+      "Getting started, supported games, knockout format, winner or draw, eligibility, local API base.",
   },
   {
     url: "/docs/tournaments",
@@ -18,6 +18,6 @@ export const guides = [
     title: "Send game results",
     description: "Authenticate a game server and report the final score.",
     content:
-      "POST game-events/finish, fixture credential, X-Game-Key, eventId, stocks, winner, draw, replay, refunds, retries, published, replay_required, response codes.",
+      "POST game-events/finish, fixture credential, HMAC signature, X-Game-Timestamp, X-Game-Signature, eventId, outcome, scores, detail, winner, draw, replay, refunds, retries, published, replay_required, response codes.",
   },
 ];

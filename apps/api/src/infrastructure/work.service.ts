@@ -44,6 +44,23 @@ function redact(value: unknown): unknown {
   return value;
 }
 
+// Isolates one periodic worker step so a failure is logged and the loop keeps running.
+export async function isolated(
+  name: string,
+  step: () => Promise<unknown>,
+  log: (message: string) => void = (m) => console.error(m),
+): Promise<boolean> {
+  try {
+    await step();
+    return true;
+  } catch (error) {
+    log(
+      `Worker step ${name} failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+    );
+    return false;
+  }
+}
+
 @Injectable()
 export class WorkService {
   constructor(private readonly database: DatabaseService) {}
@@ -156,6 +173,23 @@ export class WorkService {
     });
   }
 
+  async renew(job: Job, leaseMs = 30_000): Promise<boolean> {
+    if (!job.lockedBy) return false;
+    const result = await this.database.db
+      .update(backgroundJobs)
+      .set({ leaseExpiresAt: new Date(Date.now() + leaseMs) })
+      .where(
+        and(
+          eq(backgroundJobs.id, job.id),
+          eq(backgroundJobs.state, 'running'),
+          eq(backgroundJobs.lockedBy, job.lockedBy),
+        ),
+      )
+      .returning({ id: backgroundJobs.id });
+    return result.length === 1;
+  }
+
+  // A matching token means no other worker has reclaimed the job, even if a heartbeat was late.
   async settle(job: Job, succeeded: boolean): Promise<boolean> {
     if (!job.lockedBy) return false;
     const retry = !succeeded && job.attempts < job.maxAttempts;
@@ -175,7 +209,6 @@ export class WorkService {
           eq(backgroundJobs.id, job.id),
           eq(backgroundJobs.state, 'running'),
           eq(backgroundJobs.lockedBy, job.lockedBy),
-          sql`${backgroundJobs.leaseExpiresAt} > now()`,
         ),
       )
       .returning({ id: backgroundJobs.id });
@@ -188,17 +221,26 @@ export class WorkService {
       string,
       (payload: PolicyDocument, effectKey: string) => Promise<void>
     >,
+    leaseMs = 30_000,
   ): Promise<boolean> {
-    const job = await this.claim(worker);
+    const job = await this.claim(worker, leaseMs);
     if (!job) return false;
+    const heartbeat = setInterval(
+      () => void this.renew(job, leaseMs).catch(() => false),
+      Math.max(50, Math.floor(leaseMs / 3)),
+    );
+    let succeeded = false;
     try {
       const handler = handlers[job.type];
       if (!handler) throw new Error('Unknown job handler');
       await handler(job.payload, job.dedupeKey);
-      await this.settle(job, true);
+      succeeded = true;
     } catch {
-      await this.settle(job, false);
+      succeeded = false;
+    } finally {
+      clearInterval(heartbeat);
     }
+    await this.settle(job, succeeded);
     return true;
   }
 }

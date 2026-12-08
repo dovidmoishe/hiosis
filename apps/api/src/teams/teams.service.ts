@@ -179,7 +179,7 @@ export class TeamsService {
   ) {
     await this.unlocked(tx, team.id);
     const user = await this.activePlayer(tx, userId, team.gameId);
-    if (!['active', 'at_risk'].includes(team.state))
+    if (!['active', 'at_risk', 'inactive'].includes(team.state))
       throw new ConflictException('Team is not accepting members');
     const existing = await tx
       .select()
@@ -270,7 +270,7 @@ export class TeamsService {
         );
       if (existing.length)
         throw new ConflictException(
-          'Leave your current team in this title before creating another',
+          'Leave your current team in this title, or disband it if it is inactive, before creating another',
         );
       const [capacity] = await tx
         .select({ occupied: count() })
@@ -591,7 +591,7 @@ export class TeamsService {
       }
       if (c.action === 'invite' || c.action === 'request') {
         await this.catalogue.publishedTitle(game.id, tx);
-        if (!['active', 'at_risk'].includes(team.state))
+        if (!['active', 'at_risk', 'inactive'].includes(team.state))
           throw new ConflictException('Team is not accepting members');
         const [target] =
           c.action === 'invite'
@@ -602,11 +602,19 @@ export class TeamsService {
                   sql`lower(${users.email})=${(c.email ?? '').trim().toLowerCase()}`,
                 )
             : await tx.select().from(users).where(eq(users.id, actor.userId));
-        if (!target)
-          throw new ConflictException(
-            'No eligible player found for that email',
-          );
-        await this.activePlayer(tx, target.id, game.id);
+        const generic = {
+          message: "If that player can join, they'll receive an invitation.",
+        };
+        if (!target) {
+          if (c.action === 'invite') return generic;
+          throw new ConflictException('No eligible player found');
+        }
+        try {
+          await this.activePlayer(tx, target.id, game.id);
+        } catch (e) {
+          if (c.action === 'invite') return generic;
+          throw e;
+        }
         if (
           (
             await tx
@@ -620,10 +628,12 @@ export class TeamsService {
                 ),
               )
           ).length
-        )
+        ) {
+          if (c.action === 'invite') return generic;
           throw new ConflictException(
             'Player already belongs to a team in this title',
           );
+        }
         if (c.action === 'invite') {
           await tx
             .update(teamInvitations)
@@ -659,7 +669,7 @@ export class TeamsService {
               { userId: target.id },
               [target.id],
             );
-          return { message: 'Invitation pending.' };
+          return generic;
         }
         const [pending] = await tx
           .insert(teamJoinRequests)
@@ -837,6 +847,78 @@ export class TeamsService {
           [team.ownerId, userId],
         );
         return { message: 'Membership ended. History preserved.' };
+      }
+      if (c.action === 'disband') {
+        if (team.ownerId !== actor.userId)
+          throw new ForbiddenException('Only the owner can disband the team');
+        if (team.state !== 'inactive')
+          throw new ConflictException('Only an inactive team can be disbanded');
+        const reason = this.reason(c.reason);
+        await this.unlocked(tx, team.id);
+        const now = new Date();
+        const ended = await tx
+          .update(teamMembers)
+          .set({ leftAt: now, leaveReason: reason })
+          .where(
+            and(eq(teamMembers.teamId, team.id), isNull(teamMembers.leftAt)),
+          )
+          .returning({ userId: teamMembers.userId });
+        await tx
+          .update(teamInvitations)
+          .set({ state: 'revoked', respondedAt: now })
+          .where(
+            and(
+              eq(teamInvitations.teamId, team.id),
+              eq(teamInvitations.state, 'pending'),
+            ),
+          );
+        await tx
+          .update(teamJoinRequests)
+          .set({
+            state: 'rejected',
+            reviewedBy: actor.userId,
+            reviewedAt: now,
+            reason: 'Team disbanded',
+          })
+          .where(
+            and(
+              eq(teamJoinRequests.teamId, team.id),
+              eq(teamJoinRequests.state, 'pending'),
+            ),
+          );
+        await tx
+          .update(ownershipTransfers)
+          .set({ state: 'cancelled', resolvedAt: now })
+          .where(
+            and(
+              eq(ownershipTransfers.teamId, team.id),
+              eq(ownershipTransfers.state, 'pending'),
+            ),
+          );
+        await tx
+          .update(registryAllocations)
+          .set({ releasedAt: now, releaseReason: reason })
+          .where(
+            and(
+              eq(registryAllocations.teamId, team.id),
+              isNull(registryAllocations.releasedAt),
+            ),
+          );
+        await tx
+          .update(teams)
+          .set({ state: 'archived', version: team.version + 1 })
+          .where(eq(teams.id, team.id));
+        await this.eligibility.changed(tx, team.id, 'Team disbanded');
+        await this.event(
+          tx,
+          actor,
+          team,
+          'disbanded',
+          `${team.name} was disbanded`,
+          { reason, members: ended.map((m) => m.userId) },
+          ended.map((m) => m.userId),
+        );
+        return { message: 'Team disbanded. History preserved.' };
       }
       if (c.action === 'transfer_propose' || c.action === 'transfer_cancel') {
         if (team.ownerId !== actor.userId)

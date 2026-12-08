@@ -31,6 +31,6 @@ export function PageHeading({ eyebrow, title, description }: { eyebrow?: string;
 export function EmptyState({ title, children, action }: { title: string; children?: React.ReactNode; action?: React.ReactNode }) {
   return <div className="empty-state"><h2>{title}</h2>{children && <p>{children}</p>}{action}</div>;
 }
-export function AccessRequired({ area }: { area: string }) {
-  return <><PageHeading title={area}/><EmptyState title="Sign in to continue" action={<Link className="button" href="/sign-in">Sign in</Link>}/></>;
+export function AccessRequired({ area, next = '/dashboard' }: { area: string; next?: string }) {
+  return <><PageHeading title={area}/><EmptyState title="Sign in to continue" action={<Link className="button" href={{ pathname: '/sign-in', query: { next } }}>Sign in</Link>}/></>;
 }

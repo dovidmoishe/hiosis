@@ -210,7 +210,9 @@ export function CompetitionWorkspace() {
       {error && (
         <div className="auth-error" role="alert">
           {error}
-          <VerifyStaff onVerified={() => void refresh()} />
+          <VerifyStaff
+            onVerified={() => refresh().catch((e) => setError(message(e)))}
+          />
         </div>
       )}
       {notice && (
@@ -406,7 +408,7 @@ export function CompetitionWorkspace() {
               defaultValue={String(editing?.category ?? "community")}
             >
               <option value="community">Community-organised</option>
-              <option value="official">Official Immortalz</option>
+              <option value="official">Official Hiosis</option>
               <option value="publisher">Game-organised</option>
             </select>
           </label>

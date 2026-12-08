@@ -37,9 +37,10 @@ export default function GettingStarted() {
         </Cards>
         <h2>Supported games</h2>
         <p>
-          The pilot accepts two teams with two stocks each. A decisive finish
-          advances the winner. If both teams lose their final stock together,
-          replay the fixture. Trading stays closed and positions carry forward.
+          Any two-team knockout title can connect. Your game server applies its
+          own rules and reports the winning slot or a draw, with optional scores
+          and detail. A decisive finish advances the winner. A draw replays the
+          fixture while trading stays closed and positions carry forward.
         </p>
         <h2>API base URL</h2>
         <p>

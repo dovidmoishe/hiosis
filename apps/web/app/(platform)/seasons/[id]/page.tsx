@@ -35,7 +35,7 @@ export default async function Season({
       <header className="public-event-hero">
         <div>
           <p className="public-game-label">
-            {data.season.gameName} / Official Immortalz
+            {data.season.gameName} / Official Hiosis
           </p>
           <h1>{data.season.name}</h1>
           <p>

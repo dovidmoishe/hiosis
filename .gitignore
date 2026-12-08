@@ -12,3 +12,10 @@ apps/web/next-env.d.ts
 !.env.example
 *.log
 .DS_Store
+
+# Local agent instructions (next dev regenerates apps/web/AGENTS.md)
+apps/web/AGENTS.md
+apps/web/CLAUDE.md
+
+# Internal working documents stay local
+/docs/

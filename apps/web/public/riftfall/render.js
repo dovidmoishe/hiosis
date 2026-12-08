@@ -257,7 +257,7 @@
       ctx.restore();
     }
     function drawFighters(ctx, b, t) {
-      b.fighters.forEach((p, i) => p.stocks && shadow(ctx, p));
+      b.fighters.forEach((p) => p.stocks && shadow(ctx, p));
       b.fighters.forEach((p, i) => {
         if (!p.stocks) return;
         if (p.guard > 6 && p.guard % 8 < 2) return;

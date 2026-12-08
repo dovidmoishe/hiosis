@@ -58,6 +58,7 @@ class CommandDto implements TeamCommand {
     'request_withdraw',
     'remove',
     'leave',
+    'disband',
     'transfer_propose',
     'transfer_accept',
     'transfer_reject',

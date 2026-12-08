@@ -8,12 +8,15 @@ import { LivekitGateway } from '../src/broadcast/livekit.gateway';
 import { BroadcastService } from '../src/broadcast/broadcast.service';
 import { AccessToken, TokenVerifier } from 'livekit-server-sdk';
 import { CompetitionsService } from '../src/competitions/competitions.service';
+import { ResultsService } from '../src/results/results.service';
+import { signingKey } from '../src/results/game-source';
 import 'reflect-metadata';
 import { strict as assert } from 'node:assert';
 import { after, before, test } from 'node:test';
 import {
   createPublicKey,
   createHash,
+  createHmac,
   ECDH,
   generateKeyPairSync,
   randomUUID,
@@ -360,7 +363,7 @@ before(async () => {
     .overrideProvider(LivekitGateway)
     .useValue(broadcastProvider)
     .compile();
-  app = fixture.createNestApplication();
+  app = fixture.createNestApplication({ rawBody: true });
   // Isolate this suite's simulated client quota from earlier runs in the same
   // development database. This middleware exists only in the test application.
   const testClientIp = `auth-test:${randomUUID()}`;
@@ -7019,71 +7022,177 @@ void test('connected knockout finish authenticates the fixture, replays a draw a
     'select p.match_id as id,array_agg(e.team_id order by p.position) teams from match_participants p join entries e on e.id=p.entry_id where p.tournament_id=$1 group by p.match_id having count(*)=2 limit 1',
     [f.event.id],
   );
-  const secret = randomUUID();
-  const previous = process.env.GAME_RESULT_SOURCES;
-  process.env.GAME_RESULT_SOURCES = JSON.stringify({
-    [fixture.id]: { publisherId: f.root.userId, secret },
+  const secret = randomUUID() + randomUUID();
+  await database.db.insert(schema.gameResultSources).values({
+    matchId: fixture.id,
+    tournamentId: f.event.id,
+    publisherId: f.root.userId,
+    signingKey: signingKey(secret),
   });
-  const finish = (body: object, key: string = secret) =>
-    request(app.getHttpServer())
+  const finish = (
+    body: object,
+    key: string = secret,
+    at = Math.floor(Date.now() / 1000),
+  ) => {
+    const raw = JSON.stringify(body);
+    const signature = createHmac(
+      'sha256',
+      createHash('sha256').update(key).digest(),
+    )
+      .update(`${at}.${raw}`)
+      .digest('hex');
+    return request(app.getHttpServer())
       .post('/api/v1/matches/' + fixture.id + '/game-events/finish')
-      .set('X-Game-Key', key)
-      .send(body);
+      .set('Content-Type', 'application/json')
+      .set('X-Game-Timestamp', String(at))
+      .set('X-Game-Signature', signature)
+      .send(raw);
+  };
   const tied = {
     eventId: randomUUID(),
     teams: fixture.teams,
-    stocks: [0, 0],
     outcome: 'draw',
+    scores: [0, 0],
+    detail: { remainingLives: [0, 0] },
   };
-  try {
-    await finish(tied, 'unassigned').expect(401);
-    await finish(tied).expect(409);
-    await pool.query(
-      "update matches set started_at=now(),state='in_progress' where id=$1",
+  await finish(tied, 'unassigned-secret-unassigned-secret').expect(401);
+  await finish(tied, secret, Math.floor(Date.now() / 1000) - 301).expect(401);
+  await request(app.getHttpServer())
+    .post('/api/v1/matches/' + fixture.id + '/game-events/finish')
+    .set('Content-Type', 'application/json')
+    .set('X-Game-Timestamp', String(Math.floor(Date.now() / 1000)))
+    .set('X-Game-Signature', '00'.repeat(32))
+    .send(JSON.stringify(tied))
+    .expect(401);
+  // A signature covers the exact bytes: whitespace changes invalidate it.
+  const at = Math.floor(Date.now() / 1000);
+  await request(app.getHttpServer())
+    .post('/api/v1/matches/' + fixture.id + '/game-events/finish')
+    .set('Content-Type', 'application/json')
+    .set('X-Game-Timestamp', String(at))
+    .set(
+      'X-Game-Signature',
+      createHmac('sha256', createHash('sha256').update(secret).digest())
+        .update(`${at}.${JSON.stringify(tied)}`)
+        .digest('hex'),
+    )
+    .send(JSON.stringify(tied, null, 1))
+    .expect(401);
+  await finish(tied).expect(409);
+  await pool.query(
+    "update matches set started_at=now(),state='in_progress' where id=$1",
+    [fixture.id],
+  );
+  await finish({ ...tied, teams: [...fixture.teams].reverse() }).expect(409);
+  await finish({ ...tied, scores: [-1, 0] }).expect(400);
+  await finish({ ...tied, stocks: [0, 0] }).expect(400);
+  await finish({ ...tied, detail: { log: 'x'.repeat(4001) } }).expect(400);
+  // Reviews elsewhere in the tournament do not hold this fixture.
+  const {
+    rows: [other],
+  } = await pool.query<{ id: string }>(
+    'select id from matches where tournament_id=$1 and id<>$2 and not exists(select 1 from draw_slots d where d.match_id=$2 and d.source_match_id=matches.id) and not exists(select 1 from draw_slots d where d.match_id=matches.id and d.source_match_id=$2) limit 1',
+    [f.event.id, fixture.id],
+  );
+  const dispute = (matchId: string) =>
+    pool.query<{ id: string }>(
+      "insert into disputes(match_id,tournament_id,raised_by,reason,deadline_at) values($1,$2,$3,'Scoping rehearsal dispute',now()+interval '1 day') returning id",
+      [matchId, f.event.id, f.root.userId],
+    );
+  const unrelated = (await dispute(other.id)).rows[0].id;
+  assert.equal(
+    ((await finish(tied).expect(200)).body as { status: string }).status,
+    'replay_required',
+  );
+  assert.equal(
+    (
+      await pool.query<{ state: string }>(
+        'select state from matches where id=$1',
+        [fixture.id],
+      )
+    ).rows[0].state,
+    'in_progress',
+  );
+  const decisive = {
+    ...tied,
+    eventId: randomUUID(),
+    outcome: 'second',
+    scores: [0, 2],
+    detail: { remainingLives: [0, 2] },
+  };
+  const own = (await dispute(fixture.id)).rows[0].id;
+  await finish(decisive).expect(409);
+  await pool.query(
+    "update disputes set state='withdrawn' where id = any($1::uuid[])",
+    [[own, unrelated]],
+  );
+  const [first, retry] = await Promise.all([
+    finish(decisive).expect(200),
+    finish(decisive).expect(200),
+  ]);
+  assert.equal((first.body as { status: string }).status, 'published');
+  assert.deepEqual(first.body, retry.body);
+  // A replayed event ID, freshly signed, returns the original acknowledgement.
+  assert.deepEqual((await finish(decisive).expect(200)).body, first.body);
+  await finish({ ...decisive, scores: [0, 1] }).expect(409);
+  await finish({ ...decisive, eventId: randomUUID() }).expect(409);
+  assert.equal(
+    ((await finish(tied).expect(200)).body as { status: string }).status,
+    'replay_required',
+  );
+  const { rows } = await pool.query(
+    "select p.position, r.observation_basis, s.score, s.metrics from result_revisions r join result_scores s on s.result_revision_id=r.id join match_participants p on p.id=s.participant_id where r.match_id=$1 and r.state='verified' and s.outcome='win'",
+    [fixture.id],
+  );
+  assert.deepEqual(rows, [
+    {
+      position: 2,
+      observation_basis: 'game_event',
+      score: '2.000000',
+      metrics: { detail: { remainingLives: [0, 2] } },
+    },
+  ]);
+  const actors = await pool.query<{ actor_kind: string }>(
+    "select distinct actor_kind from audit_events where tournament_id=$1 and action='result.progression_published'",
+    [f.event.id],
+  );
+  assert.deepEqual(actors.rows, [{ actor_kind: 'system' }]);
+  // Replays inherit the fixture's connected source.
+  const results = app.get(ResultsService);
+  const replays = await database.db.transaction((tx) =>
+    results.replayDescendants(
+      tx,
+      { userId: f.root.userId, capabilities: new Set() },
+      f.event.id,
       [fixture.id],
-    );
-    await finish({ ...tied, teams: [...fixture.teams].reverse() }).expect(409);
-    await finish({ ...tied, stocks: [1, 1] }).expect(400);
-    await finish({ ...tied, stocks: [0, 3], outcome: 'second' }).expect(400);
-    await finish({ ...tied, outcome: 'first' }).expect(400);
-    assert.equal(
-      ((await finish(tied).expect(200)).body as { status: string }).status,
-      'replay_required',
-    );
-    assert.equal(
-      (
-        await pool.query<{ state: string }>(
-          'select state from matches where id=$1',
-          [fixture.id],
-        )
-      ).rows[0].state,
-      'in_progress',
-    );
-    const decisive = {
-      ...tied,
-      eventId: randomUUID(),
-      stocks: [0, 2],
-      outcome: 'second',
-    };
-    const [first, retry] = await Promise.all([
-      finish(decisive).expect(200),
-      finish(decisive).expect(200),
-    ]);
-    assert.equal((first.body as { status: string }).status, 'published');
-    assert.deepEqual(first.body, retry.body);
-    await finish({ ...decisive, stocks: [0, 1] }).expect(409);
-    await finish({ ...decisive, eventId: randomUUID() }).expect(409);
-    assert.equal(
-      ((await finish(tied).expect(200)).body as { status: string }).status,
-      'replay_required',
-    );
-    const { rows } = await pool.query(
-      "select p.position, r.observation_basis from result_revisions r join result_scores s on s.result_revision_id=r.id join match_participants p on p.id=s.participant_id where r.match_id=$1 and r.state='verified' and s.outcome='win'",
-      [fixture.id],
-    );
-    assert.deepEqual(rows, [{ position: 2, observation_basis: 'game_event' }]);
-  } finally {
-    if (previous === undefined) delete process.env.GAME_RESULT_SOURCES;
-    else process.env.GAME_RESULT_SOURCES = previous;
-  }
+      'Replay the connected fixture after review',
+    ),
+  );
+  const [copied] = await database.db
+    .select()
+    .from(schema.gameResultSources)
+    .where(eq(schema.gameResultSources.matchId, replays[fixture.id]));
+  assert.equal(copied.signingKey, signingKey(secret));
+  assert.equal(copied.publisherId, f.root.userId);
+  assert.equal(copied.connected, true);
+});
+
+void test('public routes treat an expired bearer token as anonymous', async () => {
+  const user = await account();
+  await database.db
+    .update(schema.authSessions)
+    .set({ expiresAt: new Date(0) })
+    .where(eq(schema.authSessions.tokenHash, hash(user.token)));
+  await request(app.getHttpServer())
+    .get('/api/v1/public/tournaments')
+    .auth(user.token, { type: 'bearer' })
+    .expect(200);
+  await request(app.getHttpServer())
+    .get('/api/v1/health')
+    .auth('not-a-token', { type: 'bearer' })
+    .expect((r) => assert.notEqual(r.status, 401));
+  await request(app.getHttpServer())
+    .get('/api/v1/results/work/' + randomUUID())
+    .auth(user.token, { type: 'bearer' })
+    .expect(401);
 });
