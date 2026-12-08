@@ -43,6 +43,11 @@ export type EventInput = {
   rules: Record<string, unknown>;
   reason: string;
 };
+function limit(name: string, fallback: number) {
+  const value = Number(process.env[name]);
+  return Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
 @Injectable()
 export class CompetitionsService {
   constructor(
@@ -783,6 +788,16 @@ export class CompetitionsService {
   ) {
     if (i.budget < i.seed)
       throw new BadRequestException('Budget must cover at least one fixture');
+    // Every fixture is funded from the shared treasury, so organisers without
+    // platform staff access work within a platform-set ceiling.
+    if (
+      !a.capabilities.has('admin:access') &&
+      (i.seed > limit('MARKET_MAX_SEED', 100) ||
+        i.budget > limit('MARKET_MAX_BUDGET', 1000))
+    )
+      throw new BadRequestException(
+        `Seed is limited to ${limit('MARKET_MAX_SEED', 100)} and budget to ${limit('MARKET_MAX_BUDGET', 1000)} Test USDC`,
+      );
     return this.database.db.transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       await this.lock(tx, i.id);

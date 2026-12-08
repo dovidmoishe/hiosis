@@ -437,6 +437,14 @@ void test('fixture market settings require tournament authority and a budget cov
     service.saveMarketSettings(owner, { ...settings, budget: 5 }),
     { status: 400 },
   );
+  await assert.rejects(
+    service.saveMarketSettings(owner, {
+      ...settings,
+      seed: 101,
+      budget: 5000,
+    }),
+    { status: 400 },
+  );
   const saved = await service.saveMarketSettings(owner, {
     ...settings,
     enabled: false,
