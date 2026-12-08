@@ -1,3 +1,4 @@
+import { MatchOpsModule } from '../match-ops/match-ops.module';
 import { PublicModule } from '../public/public.module';
 import {
   Module,
@@ -62,6 +63,13 @@ class EventDto {
   @IsObject() rules!: Record<string, unknown>;
   @IsString() @MinLength(8) @MaxLength(500) reason!: string;
 }
+class MarketSettingsDto {
+  @IsUUID() id!: string;
+  @IsBoolean() enabled!: boolean;
+  @IsIn([48, 72]) leadHours!: number;
+  @IsInt() @Min(1) @Max(2147483647) seed!: number;
+  @IsInt() @Min(1) @Max(2147483647) budget!: number;
+}
 class TransitionDto {
   @IsUUID() id!: string;
   @IsInt() @Min(1) version!: number;
@@ -110,6 +118,16 @@ class SeasonDto {
 @Controller('competitions')
 class CompetitionsController {
   constructor(private readonly service: CompetitionsService) {}
+  @Post('local-fixture') @HttpCode(200) @UseGuards(PrincipalGuard) localFixture(
+    @Req() r: PrincipalRequest,
+  ) {
+    return this.service.prepareLanFixture(principal(r));
+  }
+  @Post('local-setup') @HttpCode(200) @UseGuards(PrincipalGuard) localSetup(
+    @Req() r: PrincipalRequest,
+  ) {
+    return this.service.setupLanDuel(principal(r));
+  }
   @Get('list') list() {
     return this.service.list();
   }
@@ -121,6 +139,12 @@ class CompetitionsController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     return this.service.manage(principal(r), id);
+  }
+  @Post('market-settings')
+  @HttpCode(200)
+  @UseGuards(PrincipalGuard)
+  marketSettings(@Req() r: PrincipalRequest, @Body() body: MarketSettingsDto) {
+    return this.service.saveMarketSettings(principal(r), body);
   }
   @Get('workspace') @UseGuards(PrincipalGuard) workspace(
     @Req() r: PrincipalRequest,
@@ -177,6 +201,7 @@ class CompetitionsController {
     CatalogueModule,
     EligibilityModule,
     PublicModule,
+    MatchOpsModule,
   ],
   controllers: [CompetitionsController],
   providers: [CompetitionsService, PrincipalGuard],

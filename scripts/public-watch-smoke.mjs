@@ -1,7 +1,8 @@
+import { rehearseTicket } from "./fixture-ticket-rehearsal.mjs";
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { strict as assert } from "node:assert";
@@ -19,13 +20,13 @@ const apiRequire = createRequire(
 const webRequire = createRequire(
   new URL("../apps/web/package.json", import.meta.url),
 );
-apiRequire("dotenv").config({ path: `${apiDir}.env`, quiet: true });
+
 const { Pool } = apiRequire("pg");
 const { drizzle } = apiRequire("drizzle-orm/node-postgres");
 const { migrate } = apiRequire("drizzle-orm/node-postgres/migrator");
 const { eq } = apiRequire("drizzle-orm");
 const schema = apiRequire(`${apiDir}dist/lib/db/schema.js`);
-const address = new URL(process.env.DATABASE_URL);
+const address = new URL(process.env.DATABASE_URL ?? apiRequire("dotenv").parse(readFileSync(`${apiDir}.env`)).DATABASE_URL);
 assert.notEqual(process.env.NODE_ENV, "production");
 assert.ok(
   ["localhost", "127.0.0.1", "[::1]"].includes(address.hostname),
@@ -209,12 +210,14 @@ try {
     },
   );
   await ready(`${origin}/competitions`);
-  const chrome = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+  const chrome = process.platform === "darwin"
+    ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    : "C:/Program Files/Google/Chrome/Application/chrome.exe";
   browser = await chromium.launch({
     headless: true,
     executablePath:
       process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ??
-      (process.platform === "win32" && existsSync(chrome) ? chrome : undefined),
+      (existsSync(chrome) ? chrome : undefined),
   });
   const context = await browser.newContext();
   await context.addCookies([
@@ -481,6 +484,11 @@ try {
     await audience.getByText("PRIVATE17-UNPUBLISHED", { exact: true }).count(),
     0,
   );
+  await audience.setViewportSize({width:390,height:844});
+  assert.equal(await audience.getByLabel("Organiser category").isVisible(), false);
+  await audience.getByRole("button",{name:"Filters",exact:true}).click();
+  assert.equal(await audience.getByLabel("Organiser category").isVisible(), true);
+  await audience.setViewportSize({width:1440,height:1000});
   await audience.goto(origin);
   await audience
     .getByRole("heading", { name: "Browser championship", exact: true })
@@ -550,14 +558,10 @@ try {
     .getByRole("link", { name: "Match details", exact: true })
     .click();
   await audience
-    .getByRole("heading", { name: "Match 1 scheduled", exact: true })
+    .getByRole("heading", { level: 1, name: /Browser contenders/ })
     .waitFor();
-  await audience
-    .getByText(
-      "Verified results will appear here after the match is audited.",
-      { exact: true },
-    )
-    .waitFor();
+  await audience.getByText("scheduled", { exact: true }).waitFor();
+  await rehearseTicket(anonymous, audience.url(), [team.id,team2.id]);
   assert.ok(!(await audience.content()).includes("PRIVATE17"));
   assert.equal(
     await audience.getByRole("cell", { name: "999", exact: true }).count(),
@@ -612,7 +616,7 @@ try {
   );
   await audience.goto(`${origin}/broadcast/watch/${match.id}`);
   await audience
-    .getByRole("heading", { name: "Match 1 scheduled", exact: true })
+    .getByRole("heading", { level: 1, name: /Browser contenders/ })
     .waitFor();
   assert.ok(!(await audience.content()).includes("PRIVATE17"));
   // Present provider states without claiming an actual WebRTC broadcast. No real
@@ -773,10 +777,13 @@ try {
     .set({ state: "completed" })
     .where(eq(schema.matches.id, match.id));
   await audience.bringToFront();
+  const breakdown = audience.locator("details").filter({ has: audience.locator("summary", { hasText: "Score breakdown" }) });
+  await breakdown.locator("summary").click();
   await audience.getByText("Verified revision 2", { exact: true }).waitFor();
   await audience
     .getByRole("cell", { name: "qualified", exact: true })
     .waitFor();
+  await audience.locator("summary").filter({ hasText: /^Match details$/ }).click();
   await audience
     .getByText("No replay retained for this match.", { exact: true })
     .waitFor();
@@ -914,12 +921,13 @@ try {
     await audience.goto(`${origin}${route}`);
     if (route.startsWith("/matches/"))
       await audience
-        .getByRole("heading", { name: "Match result", exact: true })
+        .locator(".watch-scoreboard h1")
         .waitFor();
-    else if (route.startsWith(`/tournaments/${event.id}`))
-      await audience
-        .getByRole("heading", { name: "The rulebook", exact: true })
-        .waitFor();
+    else if (route.startsWith(`/tournaments/${event.id}`)) {
+      await audience.getByRole("navigation", { name: "Tournament sections" })
+        .getByRole("link", { name: "Event info" }).click();
+      await audience.getByRole("heading", { name: "The rulebook", exact: true }).waitFor();
+    }
     else
       await audience
         .getByRole("heading", { name: "The tournament circuit", exact: true })

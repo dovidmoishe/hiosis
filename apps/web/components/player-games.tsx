@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Icon } from './icons';
+import { DisclosureIcon, Icon } from './icons';
 import {
   catalogueRequest as api,
   CatalogueError,
@@ -112,11 +112,11 @@ export function PlayerGames() {
       try {
         const data = await api<{
           items: { gameId: string; title: Title }[];
-          sessionExpiresAt: string;
+          sessionExpiresAt: string | null;
         }>('profiles/mine');
         setMine(data.items);
         setSignedIn(true);
-        setUntil(data.sessionExpiresAt);
+        setUntil(data.sessionExpiresAt ?? '');
       } catch (e) {
         if (!(e instanceof CatalogueError && e.status === 401)) throw e;
         setSignedIn(false);
@@ -134,7 +134,7 @@ export function PlayerGames() {
       api<{ items: Title[]; total: number }>('titles'),
       api<{
         items: { gameId: string; title: Title }[];
-        sessionExpiresAt: string;
+        sessionExpiresAt: string | null;
       }>('profiles/mine').catch((e) => {
         if (e instanceof CatalogueError && e.status === 401) return null;
         throw e;
@@ -270,7 +270,7 @@ export function PlayerGames() {
         </div>
       )}
       {notice && (
-        <p className="auth-notice" role="status">
+        <p className="success-notice" role="status">
           {notice}
         </p>
       )}
@@ -310,22 +310,6 @@ export function PlayerGames() {
             </div>
             <span className="status-pill">{detail.profile.status}</span>
           </header>
-          <div className="catalogue-stats">
-            <div>
-              <strong>{detail.progress.verifiedMatches}</strong>
-              <span>Verified matches</span>
-            </div>
-            <div>
-              <strong>{detail.progress.activeTeams}</strong>
-              <span>Active team</span>
-            </div>
-            <div>
-              <strong>
-                {detail.progress.handleConfirmed ? 'Confirmed' : detail.profile.status === 'rejected' ? 'Correction' : 'Pending'}
-              </strong>
-              <span>Handle review</span>
-            </div>
-          </div>
           {detail.title.state === 'published' ? (
             <form
               key={`${detail.profile.id}-${detail.profile.version}`}
@@ -343,7 +327,6 @@ export function PlayerGames() {
               </label>
               <button className="button" disabled={busy}>
                 Submit handle
-                <Icon name="arrow" />
               </button>
               <p className="muted">
                 Changing your handle requires a new staff confirmation.
@@ -354,6 +337,22 @@ export function PlayerGames() {
               This title is {detail.title.state}. Your history is preserved.
             </p>
           )}
+          <div className="catalogue-stats">
+            <div>
+              <strong>{detail.progress.verifiedMatches}</strong>
+              <span>Verified matches</span>
+            </div>
+            <div>
+              <strong>{detail.progress.activeTeams}</strong>
+              <span>Active team</span>
+            </div>
+            <div>
+              <strong>
+                {detail.progress.handleConfirmed ? 'Confirmed' : detail.profile.status === 'rejected' ? 'Correction' : 'Pending'}
+              </strong>
+              <span>Handle review</span>
+            </div>
+          </div>
           <ul className="catalogue-checks">
             <li>
               {detail.progress.profileComplete ? 'Complete' : 'Remaining'} /
@@ -378,7 +377,7 @@ export function PlayerGames() {
                   {labels[key]}
                   <span>
                     {detail[key].length}
-                    <Icon name="arrow" size={16} />
+                    <DisclosureIcon />
                   </span>
                 </summary>
                 {detail[key].length ? (
@@ -429,7 +428,6 @@ export function PlayerGames() {
           {titles.map((title) => (
             <article key={title.id} className="catalogue-card">
               <span className="catalogue-mark">
-                <Icon name="arena" size={26} />
               </span>
               <h3>{title.name}</h3>
               {title.description && <p>{title.description}</p>}
@@ -448,12 +446,10 @@ export function PlayerGames() {
                   {mine.some((p) => p.gameId === title.id)
                     ? 'Open profile'
                     : 'Add to my games'}
-                  <Icon name="arrow" />
                 </button>
               ) : (
                 <Link className="button secondary" href="/sign-in">
                   Sign in to select
-                  <Icon name="arrow" />
                 </Link>
               )}
             </article>
@@ -478,7 +474,6 @@ export function PlayerGames() {
             }}
           >
             More titles
-            <Icon name="arrow" />
           </button>
         )}
       </section>

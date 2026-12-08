@@ -9,7 +9,9 @@
 
 This document consolidates the original version 4.0 requirements and the subsequent product discussion into one implementation reference. It defines product behaviour, operational workflows, permissions, and acceptance criteria. Detailed entities, relationships, database schema, APIs, and implementation tasks will be designed after this PRD.
 
-The latest product decisions take precedence where they change version 4.0:
+The latest product decisions take precedence where they change earlier requirements:
+
+- **Connected knockout fixtures (2026-12-06).** An explicitly configured game host can report its own finish directly to Hiosis. The host authenticates a fixture-scoped POST with an event ID, both teams, scores and outcome. A decisive event publishes the result and advances the bracket automatically. A draw keeps trading closed and requires a replay on the same fixture. Only a decisive finish can trigger winner settlement. Staff observation and independent score verification apply to unconnected fixtures. Broadcasting and the existing market challenge and appeal periods remain independent.
 
 - **Hiosis is the public product brand, under Immortalz Gaming.** Use the supplied flyer's faceted red/black logo direction and messaging: "Bridging Web2 gamers into Web3 gaming" and "Same games. Bigger possibilities." Present Solana as the selected blockchain network, without implying a commercial partnership. Immortalz Gaming remains the parent/operator; historical requirements and internal identifiers may retain that name.
 
@@ -69,7 +71,7 @@ Organisers associate tournaments with configurable game/title labels and define 
 - Ordinary platform activity must not require blockchain transactions or an externally connected wallet.
 - Player-submitted score screenshots are excluded from the standard match-results flow. Staff may attach supporting audit material when available; players may raise disputes without gaining authority to enter official scores.
 - Entry fees, staking, wagering, token trading, and prize-payout infrastructure are not defined launch requirements. Eligibility must not depend on payment, gambling, or staking.
-- Stream recording, replay hosting, chat, donations, and advanced broadcast production are not assumed launch commitments; decisions are listed in section 27.
+- Stream recording, replay hosting, public broadcast chat, donations, and advanced broadcast production are not assumed launch commitments; decisions are listed in section 27.
 
 ### 3.3 Selected technology stack
 
@@ -167,7 +169,7 @@ Users must not need to install a separate wallet, manually generate a seed phras
 
 The selected methods are encrypted email OTP and passkeys, with custom Immortalz signup, sign-in, recovery and account components. New users verify their email before a stable application identity and embedded Solana wallet are established. A passkey is explicitly enrolled on the same account. Turnkey SDKs supply cryptography and transport, never the visible authentication interface. Native browser/OS passkey security prompts remain part of WebAuthn.
 
-The implementation uses a non-extractable client session key, server-verified Turnkey tokens and revocable 15-minute application sessions held in HttpOnly cookies. Privileged operations additionally require a user-verified, session-bound passkey proof, valid for at most five minutes. Staff provisioning snapshots the trusted registered credential IDs/key hashes; email-only access and newly enrolled provider passkeys cannot silently replace privileged credential trust. Privileged recovery creates a 24-hour review bound to the recovering browser key and an immutable credential snapshot, returns no session while held, requires two distinct current platform managers to independently verify identity, and consumes approval once. A rejected/expired review or a revoked reviewer cannot authorise recovery. After the original OTP expires, approval can be consumed using a fresh verified email code from the same browser key. Provider policies, actual key representation and these flows still require the deferred live Turnkey rehearsal. Email recovery preserves the same player/wallet references and revokes prior sessions. Privileged authentication/recovery must meet the stronger staff policies before administrative access is enabled. `docs/AUTHENTICATION.md` records the SDK contracts, provider policy setup, provisioning reconciliation and verification boundary. The user will supply development Turnkey credentials later; local fixture checks do not establish live provider readiness.
+The implementation uses a non-extractable client session key, server-verified Turnkey tokens and revocable application sessions held in HttpOnly cookies. Hosted sessions expire after 15 minutes. The local and LAN test launchers keep the player signed in until logout or revocation, subject to browser cookie retention. Privileged operations additionally require a user-verified, session-bound passkey proof, valid for at most five minutes. Staff provisioning snapshots the trusted registered credential IDs/key hashes; email-only access and newly enrolled provider passkeys cannot silently replace privileged credential trust. Privileged recovery creates a 24-hour review bound to the recovering browser key and an immutable credential snapshot, returns no session while held, requires two distinct current platform managers to independently verify identity, and consumes approval once. A rejected/expired review or a revoked reviewer cannot authorise recovery. After the original OTP expires, approval can be consumed using a fresh verified email code from the same browser key. Provider policies, actual key representation and these flows still require the deferred live Turnkey rehearsal. Email recovery preserves the same player/wallet references and revokes prior sessions. Privileged authentication/recovery must meet the stronger staff policies before administrative access is enabled. `docs/AUTHENTICATION.md` records the SDK contracts, provider policy setup, provisioning reconciliation and verification boundary. The user will supply development Turnkey credentials later; local fixture checks do not establish live provider readiness.
 
 ### 5.2 Required safeguards and failure behaviour
 
@@ -222,6 +224,8 @@ Player profile context is private to its signed-in owner. Show title-specific cu
 - The agreed launch policy allows one active team membership per player within the same game/title; different titles remain independent.
 - Competition registrations must preserve the applicable roster snapshot and substitution/lock rules.
 - Ownership transfer, owner departure, substitutions, and roster changes during an accepted registration must have controlled rules.
+
+Each team has one private member chat at launch. Active roster membership grants access automatically. Each membership period can see only messages sent during that period. Leaving or removal revokes access immediately, including on an open client. Renaming the team or transferring ownership preserves the conversation. Members can send text, browse earlier messages, see unread activity, retry sends without duplicates, and report a message. The current owner can hide a message. Verified staff with platform audit access can inspect reported messages, including hidden ones.
 
 Invitation offers expire after 168 hours by default, configurable per title from 1 to 720 hours. Ownership offers expire after 24 hours by default, configurable from 1 to 168 hours. These are operational starting settings. Ownership acceptance requires a current team member and a recent sign-in or trusted staff proof; a proposal alone does not transfer control. Owners must transfer before leaving.
 
@@ -490,7 +494,9 @@ The URL must remain useful before, during, and after the match. Before live play
 
 Competition pages must expose the public schedule and entry points to individual match pages. Stream restarts must not require viewers to obtain a new match link. Public APIs/pages must exclude private room details, unpublished audit notes, draft score revisions, private user data, and stream publishing credentials. A match ID is an identifier, not an authorisation credential.
 
-## 18. Staff audit, score entry, and verification
+## 18. Result publication, staff audit and verification
+
+For connected fixtures, the authenticated game event is the authoritative result. Hiosis checks the two fixture slots, active match, published rules and consistency of the scores and outcome. Retries return the original acknowledgement. Conflicting submissions cannot replace a published result. Riftfall computes ring-outs on its local game server and accepts player controls from the browser. Each fighter starts with two lives (stocks). A terminal event reports both remaining stock counts, with at least one fighter at zero. Two zeroes require a replay. The staff workflow below applies to other fixtures.
 
 ### 18.1 Authoritative result workflow
 
@@ -693,6 +699,7 @@ Readiness must be demonstrated using representative configured tournaments and s
 33. Inactivity warnings and slot release preserve history; reactivation respects current capacity.
 34. Failed wallet, notification, broadcast, or achievement publication operations have visible recoverable states without corrupting competition records.
 35. Selected achievements can be published on the chosen chain, with issuer attribution and duplicate-safe retry/correction behaviour, before claiming the on-chain milestone operational.
+36. Two teammates can exchange private chat messages. A new or returning member cannot retrieve earlier messages, a removed member cannot read or post, and a reported message remains available for authorised review after it is hidden.
 
 Passing the official-season journey alone does not prove the complete platform ready. Community/publisher permissions, public broadcasting, inactivity, and achievement operations also need their applicable acceptance checks.
 

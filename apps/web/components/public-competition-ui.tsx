@@ -1,3 +1,5 @@
+import { EventCover } from "./event-cover";
+import { StandingsScroll } from "./standings-scroll";
 import Link from "next/link";
 import { Icon } from "./icons";
 import { PublicTime } from "./public-time";
@@ -22,34 +24,24 @@ export function OriginBadge({ category }: { category: string }) {
 export function EventCard({ event }: { event: PublicEvent }) {
   return (
     <article className="public-event-card">
-      <div className="public-card-top">
-        <OriginBadge category={event.category} />
-        {event.live && (
-          <span className="live-badge">
-            <span />
-            Live
-          </span>
-        )}
+      <div className="event-card-media">
+        <EventCover id={event.id}/>
+        <div className="public-card-top">
+          <OriginBadge category={event.category}/>
+          {event.live && <span className="live-badge"><span/>Live</span>}
+        </div>
       </div>
-      <p className="public-game-label">{event.gameName}</p>
-      <h2>
-        <Link href={`/tournaments/${event.id}`}>{event.name}</Link>
-      </h2>
-      <p className="public-organiser">By {event.organiser}</p>
-      <div className="public-card-meta">
-        <span>
-          <Icon name="team" />
-          {event.teamCount} / {event.capacity} teams
-        </span>
-        <span>{stateLabel(event.state)}</span>
+      <div className="event-card-body">
+        <h2><Link href={`/tournaments/${event.id}`}>{event.name}</Link></h2>
+        <p className="public-organiser">{event.gameName} · <span>By {event.organiser}</span></p>
+        <div className="public-card-meta">
+          <span>{event.teamCount} / {event.capacity} teams</span>
+          <span>{stateLabel(event.state)}</span>
+        </div>
+        <div className="event-card-foot"><p className="public-card-time"><PublicTime value={event.startsAt}/></p>
+          <Link className="card-open" href={`/tournaments/${event.id}`} aria-label="View tournament"><Icon name="arrow" size={18}/></Link>
+        </div>
       </div>
-      <p className="public-card-time">
-        <PublicTime value={event.startsAt} />
-      </p>
-      <Link className="public-card-action" href={`/tournaments/${event.id}`}>
-        View tournament
-        <Icon name="arrow" />
-      </Link>
     </article>
   );
 }
@@ -95,7 +87,6 @@ export function MatchCard({
           : match.hasResult
             ? "View result"
             : "Match details"}
-        <Icon name="arrow" />
       </Link>
     </article>
   );
@@ -110,7 +101,6 @@ export function Schedule({
   if (!items.length)
     return (
       <div className="public-empty">
-        <Icon name="tournament" size={30} />
         <h3>Draw not published yet.</h3>
         <p>
           Accepted teams and match times will appear here after publication.
@@ -166,12 +156,7 @@ export function StandingsTable({ standings }: { standings: Standings | null }) {
         {standings.final ? "Final standings" : "Published standings"} / revision{" "}
         {standings.revision}
       </p>
-      <div
-        className="public-table-scroll"
-        role="region"
-        aria-label="Published tournament standings"
-        tabIndex={0}
-      >
+      <StandingsScroll>
         <table className="public-table">
           <caption className="sr-only">
             {standings.final ? "Final" : "Current"} published tournament
@@ -204,7 +189,7 @@ export function StandingsTable({ standings }: { standings: Standings | null }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </StandingsScroll>
     </>
   );
 }

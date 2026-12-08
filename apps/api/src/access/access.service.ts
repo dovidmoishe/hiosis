@@ -1,3 +1,4 @@
+import { sessionIsCurrent } from '../auth/session-lifetime';
 import { ForbiddenException, Injectable, Module } from '@nestjs/common';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { DatabaseModule } from '../../lib/db/database.module';
@@ -47,7 +48,7 @@ export class AccessService {
   }
   async session(actor: Principal, staff = true, db: Db = this.database.db) {
     const result = await db.execute(
-      sql`select s.id from auth_sessions s join users u on u.id=s.user_id join auth_identities i on i.id=s.identity_id where s.id=${actor.sessionId ?? '00000000-0000-0000-0000-000000000000'} and s.user_id=${actor.userId} and s.revoked_at is null and s.expires_at>clock_timestamp() and (${!staff} or s.staff_verified_until>clock_timestamp()) and u.disabled_at is null and u.anonymised_at is null and i.revoked_at is null`,
+      sql`select s.id from auth_sessions s join users u on u.id=s.user_id join auth_identities i on i.id=s.identity_id where s.id=${actor.sessionId ?? '00000000-0000-0000-0000-000000000000'} and s.user_id=${actor.userId} and s.revoked_at is null and ${sessionIsCurrent(sql`s.expires_at`)} and (${!staff} or s.staff_verified_until>clock_timestamp()) and u.disabled_at is null and u.anonymised_at is null and i.revoked_at is null`,
     );
     if (!result.rows.length)
       throw new ForbiddenException('Verify your passkey or sign in again');

@@ -5,11 +5,11 @@ import { apiBase } from './environment.mjs';
 import type { StaffAccess } from './admin-types';
 
 type Result<T> = { ok: true; data: T } | { ok: false; status: number };
-export async function adminRead<T>(path: 'access' | 'overview' | 'staff' | 'activity', offset = 0): Promise<Result<T>> {
+export async function adminRead<T>(path: 'access' | 'overview' | 'staff' | 'activity' | 'chat-reports', offset = 0): Promise<Result<T>> {
   const session = (await cookies()).get('immortalz_session')?.value;
   if (!session) return { ok: false, status: 401 };
   try {
-    const response = await fetch(`${apiBase(process.env)}/admin/${path}${['staff', 'activity'].includes(path) ? `?limit=20&offset=${offset}` : ''}`, { headers: { Authorization: `Bearer ${session}` }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000) });
+    const response = await fetch(`${apiBase(process.env)}/admin/${path}${['staff', 'activity', 'chat-reports'].includes(path) ? `?limit=20&offset=${offset}` : ''}`, { headers: { Authorization: `Bearer ${session}` }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000) });
     if (!response.ok) return { ok: false, status: response.status };
     return { ok: true, data: await response.json() as T };
   } catch { return { ok: false, status: 503 }; }

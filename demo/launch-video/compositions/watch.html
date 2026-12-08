@@ -1,0 +1,47 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: #f0efea; font-family: "Geist", sans-serif; }
+    #w-title { position: absolute; left: 0; right: 0; top: 410px; text-align: center; color: #292323; font-weight: 800; font-size: 200px; letter-spacing: -0.05em; line-height: 1; }
+    #w-title span { display: inline-block; }
+    #w-shot { position: absolute; inset: 0; overflow: hidden; }
+    #w-cam { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+    #w-cam img { position: absolute; left: 0; top: 0; width: 1920px; }
+    #w-live { position: absolute; left: 371px; top: 189px; width: 1483px; height: 834px; border-radius: 16px; overflow: hidden; background: #1d1b21; }
+    #w-cv { position: absolute; left: -128px; top: 0; width: 1739px; height: 834px; }
+    #w-note { position: absolute; left: 0; right: 0; bottom: 70px; text-align: center; color: #fcfbf7; font-weight: 800; font-size: 92px; letter-spacing: -0.045em; }
+    #w-note span { display: inline-block; }
+  </style>
+  <div id="root" data-composition-id="watch" data-width="1920" data-height="1080">
+    <h2 id="w-title" class="clip" data-start="0" data-duration="1.6" data-track-index="2"><span>Stream</span> <span>it</span> <span>live</span></h2>
+    <div id="w-shot" class="clip" data-start="1.5" data-duration="7.5" data-track-index="1">
+      <div id="w-cam">
+        <img src="assets/ui/m_falcon_view.png" alt="Hiosis public match page before the broadcast" />
+        <div id="w-live"><canvas id="w-cv" width="1739" height="834"></canvas></div>
+      </div>
+      <p id="w-note"><span>One</span> <span>public</span> <span>link</span> <span>per</span> <span>match</span></p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const F = window.RiftfallFilm, cv = document.getElementById("w-cv");
+      document.querySelectorAll("#w-title span").forEach((w, i) =>
+        tl.fromTo(w, { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, 0.1 + i * 0.1));
+      tl.to("#w-title span", { opacity: 0, filter: "blur(8px)", duration: 0.16, ease: "power3.in", stagger: 0.03 }, 1.35);
+      // Whip in from the right.
+      tl.fromTo("#w-cam", { x: 1920, filter: "blur(16px)" }, { x: 0, filter: "blur(0px)", duration: 0.3, ease: "power3.out" }, 1.5);
+      // Staff go live: the arena wipes over the placeholder.
+      const clock = { t: 0 };
+      tl.fromTo(clock, { t: 0 }, { t: 7.5, duration: 7.5, ease: "none", onUpdate: () => F.draw(cv, clock.t, { idle: true }) }, 1.5);
+      tl.fromTo("#w-live", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: 0.55, ease: "power3.inOut" }, 3.3);
+      // Push into the player until it fills the frame.
+      const s = 1.295, cx = 1112, cy = 606;
+      tl.to("#w-cam", { x: 960 - cx * s, y: 540 - cy * s, scale: s, duration: 0.8, ease: "power2.inOut" }, 4.3);
+      document.querySelectorAll("#w-note span").forEach((w, i) =>
+        tl.fromTo(w, { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, 5.4 + i * 0.08));
+      F.draw(cv, 0, { idle: true });
+      window.__timelines["watch"] = tl;
+    })();
+  </script>
+</template>

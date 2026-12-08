@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { competitionRequest as api, message } from "@/lib/competition-client";
-import { Icon } from "./icons";
+import { DisclosureIcon } from "./icons";
 import { VerifyStaff } from "./admin-controls";
 type Match = {
   id: string;
@@ -62,6 +62,7 @@ export function MatchOperations() {
     [draws, setDraws] = useState<Draw[]>([]),
     [entries, setEntries] = useState<{ id: string; name: string }[]>([]),
     [order, setOrder] = useState<string[]>([]),
+    [selectedMatch, setSelectedMatch] = useState(""),
     [detail, setDetail] = useState<Detail | null>(null),
     [mine, setMine] = useState<
       {
@@ -84,6 +85,7 @@ export function MatchOperations() {
       .then((d) => setMine(d.items))
       .catch(() => {});
     const clear = () => {
+      setSelectedMatch("");
       setDetail(null);
       setDraws([]);
       setEntries([]);
@@ -94,6 +96,7 @@ export function MatchOperations() {
     return () => window.removeEventListener("hiosis:session-expired", clear);
   }, []);
   async function load(id: string) {
+    setSelectedMatch("");
     setEvent(id);
     setDetail(null);
     setSchedule(null);
@@ -118,6 +121,7 @@ export function MatchOperations() {
     }
   }
   async function match(id: string) {
+    setSelectedMatch(id);
     setDetail(null);
     try {
       setDetail(await api<Detail>("operations", `match/${id}`));
@@ -159,17 +163,20 @@ export function MatchOperations() {
   );
   const current = draws[0];
   return (
-    <div className="catalogue-workspace" aria-busy={busy}>
+    <div className="catalogue-workspace operations-workspace" aria-busy={busy}>
       {error && (
         <div role="alert" className="auth-error">
           {error}
           <VerifyStaff
-            onVerified={() => (eventId ? void load(eventId) : undefined)}
+            onVerified={() => {
+              if (selectedMatch) void match(selectedMatch);
+              else if (eventId) void load(eventId);
+            }}
           />
         </div>
       )}
       {notice && (
-        <p role="status" className="auth-notice">
+        <p role="status" className="workspace-notice">
           {notice}
         </p>
       )}
@@ -215,7 +222,7 @@ export function MatchOperations() {
         <details className="team-create">
           <summary>
             Draw studio
-            <Icon name="arrow" />
+            <DisclosureIcon />
           </summary>
           <p>
             Accepted teams only. Preview before publishing; publication locks
@@ -243,13 +250,14 @@ export function MatchOperations() {
                 <option value="manual">Manual order</option>
               </select>
             </label>
-            <ol>
+            <ol className="seed-order">
               {order.map((id, index) => (
                 <li key={id}>
                   {entries.find((e) => e.id === id)?.name}
                   <button
                     type="button"
                     className="text-button"
+                    aria-label={`Move up ${entries.find((entry) => entry.id === id)?.name ?? "team"}`}
                     disabled={!index || busy}
                     onClick={() => {
                       const next = [...order];
@@ -271,7 +279,6 @@ export function MatchOperations() {
               disabled={busy || !!current?.publishedAt}
             >
               Generate draw preview
-              <Icon name="arrow" />
             </button>
           </form>
           {draws.some((d) => d.publishedAt && !d.supersededAt) && (
@@ -324,10 +331,10 @@ export function MatchOperations() {
                   fresh preview.
                 </p>
               )}
-              <ol>
+              <ol className="draw-sheet">
                 {d.inputs.plan.map((p) => (
                   <li key={p.ordinal}>
-                    Round {p.round}, match {p.ordinal}:{" "}
+                    <small>Round {p.round}, match {p.ordinal}:</small>{" "}
                     {p.slots
                       .map((s) =>
                         s.bye
@@ -376,7 +383,6 @@ export function MatchOperations() {
                 <h3>Match {m.ordinal}</h3>
                 <Link href={`/matches/${m.id}`}>
                   Public match page
-                  <Icon name="arrow" />
                 </Link>
                 <p>
                   {schedule.slots
@@ -401,7 +407,6 @@ export function MatchOperations() {
                   onClick={() => void match(m.id)}
                 >
                   Open match
-                  <Icon name="arrow" />
                 </button>
               </article>
             ))}
@@ -434,7 +439,6 @@ export function MatchOperations() {
               <p>{detail.notes}</p>
               <Link href="/organiser">
                 Assign hosts, auditors and broadcasters
-                <Icon name="arrow" />
               </Link>
               <details>
                 <summary>Schedule or reschedule</summary>

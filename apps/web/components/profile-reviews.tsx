@@ -99,7 +99,7 @@ export function ProfileReviews() {
     }
   }
   return (
-    <section className="catalogue-workspace" aria-busy={busy}>
+    <section className="catalogue-workspace handle-review" aria-busy={busy}>
       {error && (
         <div className="auth-error" role="alert">
           {error}{' '}
@@ -113,7 +113,7 @@ export function ProfileReviews() {
         </div>
       )}
       {notice && (
-        <p className="auth-notice" role="status">
+        <p className="success-notice" role="status">
           {notice}
         </p>
       )}
@@ -186,7 +186,7 @@ export function ProfileReviews() {
                         : {}),
                     });
                     await queue(scope, offset);
-                    setNotice('Review saved.');
+                    setNotice(`Review saved for ${item.handle}.`);
                   } catch (e) {
                     setError(message(e));
                   } finally {
@@ -210,7 +210,6 @@ export function ProfileReviews() {
                 </label>
                 <button className="button" disabled={busy}>
                   Save review
-                  <Icon name="arrow" />
                 </button>
               </form>
             </article>

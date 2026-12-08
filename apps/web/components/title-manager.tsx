@@ -98,7 +98,7 @@ export function TitleManager() {
         </p>
       )}
       {notice && (
-        <p className="auth-notice" role="status">
+        <p className="success-notice" role="status">
           {notice}
         </p>
       )}
@@ -162,95 +162,108 @@ export function TitleManager() {
           className="auth-fields"
           onSubmit={(e) => void submit(e)}
         >
-          <div className="catalogue-form-grid">
-            <label>
-              Title name
-              <input
-                name="name"
-                required
-                maxLength={80}
-                defaultValue={selected?.name}
-              />
-            </label>
-            <label>
-              Slug
-              <input
-                name="slug"
-                required
-                maxLength={80}
-                pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                defaultValue={selected?.slug}
-              />
-            </label>
-          </div>
-          <label>
-            Description
-            <input
-              name="description"
-              maxLength={500}
-              defaultValue={selected?.description ?? ""}
-            />
-          </label>
-          <div className="catalogue-form-grid">
-            {[
-              ["rosterMin", "Minimum roster", 1],
-              ["rosterMax", "Maximum roster", 1],
-              ["lineupSize", "Match lineup", 1],
-              ["requiredActiveMembers", "Required active members", 1],
-              ["substitutes", "Substitute limit", 0],
-            ].map(([name, label, min]) => (
-              <label key={name}>
-                {label}
+          <fieldset className="title-fields">
+            <legend>Title details</legend>
+            <div className="catalogue-form-grid">
+              <label>
+                Title name
                 <input
-                  name={String(name)}
-                  type="number"
-                  min={min}
-                  max={100}
-                  step={1}
+                  name="name"
                   required
-                  defaultValue={
-                    selected ? Number(selected[name as keyof Title]) : min
-                  }
+                  maxLength={80}
+                  defaultValue={selected?.name}
                 />
               </label>
-            ))}
+              <label>
+                Slug
+                <input
+                  name="slug"
+                  required
+                  maxLength={80}
+                  pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                  defaultValue={selected?.slug}
+                />
+              </label>
+            </div>
             <label>
-              Active team capacity
+              Description
               <input
-                name="activeTeamCapacity"
-                type="number"
-                min={1}
-                max={100000}
-                step={1}
-                placeholder="Unlimited"
-                defaultValue={selected?.activeTeamCapacity ?? ""}
+                name="description"
+                maxLength={500}
+                defaultValue={selected?.description ?? ""}
               />
             </label>
-          </div>
-          <div className="catalogue-form-grid">
-            <label>
-              Invitation expiry (hours)
-              <input
-                name="inviteHours"
-                type="number"
-                min={1}
-                max={720}
-                required
-                defaultValue={selected?.inviteHours ?? 168}
-              />
-            </label>
-            <label>
-              Ownership offer expiry (hours)
-              <input
-                name="transferHours"
-                type="number"
-                min={1}
-                max={168}
-                required
-                defaultValue={selected?.transferHours ?? 24}
-              />
-            </label>
-          </div>
+          </fieldset>
+          <fieldset className="title-fields">
+            <legend>Roster rules</legend>
+            <div className="catalogue-form-grid">
+              {[
+                ["rosterMin", "Minimum roster", 1],
+                ["rosterMax", "Maximum roster", 1],
+                ["lineupSize", "Match lineup", 1],
+                ["requiredActiveMembers", "Required active members", 1],
+                ["substitutes", "Substitute limit", 0],
+              ].map(([name, label, min]) => (
+                <label key={name}>
+                  {label}
+                  <input
+                    name={String(name)}
+                    type="number"
+                    min={min}
+                    max={100}
+                    step={1}
+                    required
+                    defaultValue={
+                      selected ? Number(selected[name as keyof Title]) : min
+                    }
+                  />
+                </label>
+              ))}
+              <label>
+                Active team capacity
+                <input
+                  name="activeTeamCapacity"
+                  type="number"
+                  min={1}
+                  max={100000}
+                  step={1}
+                  placeholder="Unlimited"
+                  defaultValue={selected?.activeTeamCapacity ?? ""}
+                />
+              </label>
+            </div>
+            <p className="muted">
+              Maximum roster = lineup + substitutes. Existing tournament rules
+              keep their own versions.
+            </p>
+          </fieldset>
+          <fieldset className="title-fields">
+            <legend>Membership timing</legend>
+            <div className="catalogue-form-grid">
+              <label>
+                Invitation expiry (hours)
+                <input
+                  name="inviteHours"
+                  type="number"
+                  min={1}
+                  max={720}
+                  required
+                  defaultValue={selected?.inviteHours ?? 168}
+                />
+              </label>
+              <label>
+                Ownership offer expiry (hours)
+                <input
+                  name="transferHours"
+                  type="number"
+                  min={1}
+                  max={168}
+                  required
+                  defaultValue={selected?.transferHours ?? 24}
+                />
+              </label>
+            </div>
+          </fieldset>
           <fieldset className="catalogue-formats">
             <legend>Permitted formats</legend>
             <label>
@@ -276,30 +289,28 @@ export function TitleManager() {
               Placement heats
             </label>
           </fieldset>
-          <p className="muted">
-            Maximum roster = lineup + substitutes. Existing tournament rules
-            keep their own versions.
-          </p>
-          <label>
-            Publication
-            <select
-              name="publication"
-              aria-label="Publication"
-              defaultValue={
-                selected?.state === "published" ? "published" : "draft"
-              }
-            >
-              <option value="draft">Save draft</option>
-              <option value="published">Publish</option>
-            </select>
-          </label>
-          <label>
-            Reason
-            <input name="reason" required minLength={8} maxLength={500} />
-          </label>
+          <fieldset className="title-fields">
+            <legend>Publication decision</legend>
+            <label>
+              Publication
+              <select
+                name="publication"
+                aria-label="Publication"
+                defaultValue={
+                  selected?.state === "published" ? "published" : "draft"
+                }
+              >
+                <option value="draft">Save draft</option>
+                <option value="published">Publish</option>
+              </select>
+            </label>
+            <label>
+              Reason
+              <input name="reason" required minLength={8} maxLength={500} />
+            </label>
+          </fieldset>
           <button className="button" disabled={busy}>
             Save title
-            <Icon name="arrow" />
           </button>
         </form>
         {selected && selected.state !== "archived" && (

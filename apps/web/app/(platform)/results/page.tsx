@@ -1,15 +1,10 @@
-import { PageHeading } from "@/components/shell";
+import { MemberWorkspace } from "@/components/member-workspace";
 import { ResultsWorkspace } from "@/components/results-workspace";
-export default function Results() {
+
+export default function Page() {
   return (
-    <>
-      <PageHeading
-        title="Result desk."
-        description="Record the match. Verify the outcome."
-      />
-      <div className="account-content">
-        <ResultsWorkspace />
-      </div>
-    </>
+    <MemberWorkspace title="Result desk." path="/results">
+      <ResultsWorkspace />
+    </MemberWorkspace>
   );
 }

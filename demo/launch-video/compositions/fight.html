@@ -1,0 +1,57 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: #1b0f13; font-family: "Geist", sans-serif; }
+    #f-world { position: absolute; inset: 0; }
+    #f-cv { position: absolute; left: -167px; top: 0; width: 2254px; height: 1080px; }
+    .f-hud { position: absolute; top: 54px; display: flex; align-items: center; gap: 22px; padding: 18px 28px; background: #17121acc; color: #fcfbf7; }
+    .f-hud b { font-size: 46px; font-weight: 800; font-style: italic; letter-spacing: -0.03em; }
+    .f-hud strong { font-size: 46px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 120px; }
+    .f-hud i { font-style: normal; display: flex; gap: 14px; }
+    .f-hud i u { display: block; width: 20px; height: 20px; transform: rotate(45deg); border: 3px solid currentColor; }
+    .f-hud i u.on { background: currentColor; }
+    #f-p1 { left: 64px; border-left: 8px solid #eb724c; }
+    #f-p1 i { color: #ffbf76; }
+    #f-p2 { right: 64px; border-right: 8px solid #50bfc0; }
+    #f-p2 strong { text-align: right; }
+    #f-p2 i { color: #aef6dd; }
+    .f-call { position: absolute; left: 0; right: 0; top: 330px; text-align: center; font-weight: 900; font-style: italic; letter-spacing: -0.04em; color: #ffe4ae; text-shadow: 8px 8px 0 #251d32; }
+    #f-count { font-size: 300px; }
+    #f-win { font-size: 240px; top: 360px; }
+    #f-win span { display: inline-block; }
+  </style>
+  <div id="root" data-composition-id="fight" data-width="1920" data-height="1080">
+    <div id="f-world">
+      <canvas id="f-cv" width="2254" height="1080"></canvas>
+      <div id="f-p1" class="f-hud"><b>FALCON</b><strong id="f-d1">0%</strong><i id="f-s1"></i></div>
+      <div id="f-p2" class="f-hud"><i id="f-s2"></i><strong id="f-d2">0%</strong><b>ZANTA</b></div>
+    </div>
+    <div id="f-count" class="f-call clip" data-start="0.2" data-duration="1.8" data-track-index="2">2</div>
+    <div id="f-win" class="f-call clip" data-start="14.8" data-duration="2.2" data-track-index="2"><span>FALCON</span> <span>WINS</span></div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const F = window.RiftfallFilm, cv = document.getElementById("f-cv");
+      const el = (id) => document.getElementById(id);
+      const clock = { t: 0 };
+      // Scene time -> fight time: countdown, a quicker first half, the finish at real speed.
+      const fightAt = (t) => (t < 2 ? 0 : t < 11 ? ((t - 2) * 11) / 9 : Math.min(14.95, t));
+      const paint = () => {
+        const t = clock.t, b = F.draw(cv, t < 2 ? t : fightAt(t), { idle: t < 2, still: fightAt(t) >= 14.95 });
+        b.fighters.forEach((p, i) => {
+          el("f-d" + (i + 1)).textContent = p.damage + "%";
+          el("f-s" + (i + 1)).innerHTML = "<u class=on></u>".repeat(p.stocks) + "<u></u>".repeat(2 - p.stocks);
+        });
+        el("f-count").textContent = t < 1.2 ? "2" : "1";
+      };
+      tl.fromTo(clock, { t: 0 }, { t: 17, duration: 17, ease: "none", onUpdate: paint }, 0);
+      // Whip in from the trade scene's exit direction.
+      tl.fromTo("#f-world", { x: 1920, filter: "blur(18px)" }, { x: 0, filter: "blur(0px)", duration: 0.3, ease: "power3.out" }, 0);
+      document.querySelectorAll("#f-win span").forEach((w, i) =>
+        tl.fromTo(w, { opacity: 0, scale: 1.4, filter: "blur(10px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.22, ease: "expo.out" }, 14.85 + i * 0.14));
+      paint();
+      window.__timelines["fight"] = tl;
+    })();
+  </script>
+</template>

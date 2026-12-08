@@ -1,0 +1,108 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    @font-face { font-family: "Geist Mono"; src: url("assets/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: #1b0f13; font-family: "Geist", sans-serif; }
+    .d-shot { position: absolute; inset: 0; overflow: hidden; }
+    .d-line { position: absolute; left: 140px; font-weight: 800; font-size: 168px; line-height: 0.94; letter-spacing: -0.05em; }
+    .d-line span { display: inline-block; }
+    /* 1: screenshot */
+    #d1 { background: #1b0f13; color: #fcfbf7; }
+    #d1 .d-line { top: 330px; }
+    #d1-phone { position: absolute; left: 1220px; top: 690px; width: 600px; height: 330px; border-radius: 44px; background: #0d0a0c; padding: 22px; }
+    #d1-screen { width: 100%; height: 100%; border-radius: 24px; overflow: hidden; position: relative; }
+    #d1-cv { position: absolute; left: -20px; top: 0; width: 596px; height: 286px; }
+    #d1-flash { position: absolute; inset: 0; background: #fff; opacity: 0; }
+    /* 2: spreadsheet */
+    #d2 { background: #ed8680; color: #1b0f13; }
+    #d2 .d-line { top: 120px; }
+    #d2-sheet { position: absolute; left: 140px; top: 560px; width: 1640px; border-top: 3px solid #1b0f13; font-family: "Geist Mono", monospace; font-size: 40px; font-weight: 500; }
+    .d2-row { display: grid; grid-template-columns: 90px 420px 420px 1fr; border-bottom: 3px solid #1b0f1355; height: 92px; align-items: center; }
+    .d2-row > div { padding-left: 24px; }
+    .d2-row > div:first-child { opacity: 0.45; padding-left: 8px; }
+    .d2-head { font-weight: 700; }
+    /* 3: argument */
+    #d3 { background: #fcfbf7; color: #1b0f13; }
+    #d3 .d-line { top: 380px; }
+    #d3-chat { position: absolute; left: 1160px; top: 150px; width: 640px; display: flex; flex-direction: column; gap: 22px; }
+    .d3-b { align-self: flex-start; padding: 24px 34px; border-radius: 34px; background: #ebe9e3; font-size: 42px; font-weight: 600; letter-spacing: -0.02em; }
+    .d3-b.me { align-self: flex-end; background: #35171d; color: #fcfbf7; }
+    /* 4: elsewhere */
+    #d4 { background: #1b0f13; color: #fcfbf7; }
+    #d4 .d-line { font-size: 210px; }
+    #d4-a { top: 260px; }
+    #d4-b { top: 470px; color: #ed8680; }
+    /* 5: nothing */
+    #d5 { background: #1b0f13; color: #fcfbf7; }
+    #d5 .d-line { font-size: 250px; top: 250px; }
+    #d5 .accent { color: #ed8680; }
+  </style>
+  <div id="root" data-composition-id="doubt" data-width="1920" data-height="1080">
+    <div id="d1" class="d-shot clip" data-start="0" data-duration="4.2" data-track-index="1">
+      <h2 class="d-line"><span>Tournaments</span> <span>live</span><br /><span>in</span> <span>group</span> <span>chats</span></h2>
+      <div id="d1-phone"><div id="d1-screen"><canvas id="d1-cv" width="768" height="368"></canvas><div id="d1-flash"></div></div></div>
+    </div>
+    <div id="d2" class="d-shot clip" data-start="4.2" data-duration="4.2" data-track-index="1">
+      <h2 class="d-line"><span>The</span> <span>bracket</span> <span>is</span><br /><span>a</span> <span>spreadsheet</span></h2>
+      <div id="d2-sheet">
+        <div class="d2-row d2-head"><div>1</div><div>Team</div><div>Round</div><div>Prize</div></div>
+        <div class="d2-row"><div>2</div><div>Falcon</div><div>semis?</div><div>tbc</div></div>
+        <div class="d2-row"><div>3</div><div>Zanta</div><div>no-show??</div><div>tbc</div></div>
+        <div class="d2-row"><div>4</div><div>Payout</div><div>—</div><div>ask the organiser</div></div>
+      </div>
+    </div>
+    <div id="d3" class="d-shot clip" data-start="8.4" data-duration="4.2" data-track-index="1">
+      <h2 class="d-line"><span>Every</span> <span>fan</span><br /><span>has</span> <span>a</span> <span>pick</span></h2>
+      <div id="d3-chat">
+        <div class="d3-b">falcon takes this</div>
+        <div class="d3-b me">nah zanta 2-0</div>
+        <div class="d3-b">bet?</div>
+        <div class="d3-b me">bet.</div>
+        <div class="d3-b">who holds the money</div>
+        <div class="d3-b me">my cousin i guess</div>
+      </div>
+    </div>
+    <div id="d4" class="d-shot clip" data-start="12.6" data-duration="4.2" data-track-index="1">
+      <h2 id="d4-a" class="d-line"><span>The</span> <span>bets</span> <span>happen</span></h2>
+      <h2 id="d4-b" class="d-line"><span>somewhere</span> <span>else</span></h2>
+    </div>
+    <div id="d5" data-hold class="d-shot clip" data-start="16.8" data-duration="4.2" data-track-index="1">
+      <h2 class="d-line"><span>The</span> <span>players</span><br /><span>get</span> <span class="accent">nothing</span></h2>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const q = (s) => document.querySelectorAll(s);
+      const blurIn = (els, at, gap) =>
+        els.forEach((w, i) => tl.fromTo(w, { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, at + i * gap));
+
+      // 1. per word blur-in, then the screenshot is taken
+      blurIn(q("#d1 .d-line span"), 0.1, 0.09);
+      tl.fromTo("#d1-phone", { y: 560, rotation: -9 }, { y: 0, rotation: -5, duration: 0.7, ease: "expo.out" }, 0.9);
+      tl.fromTo("#d1-flash", { opacity: 0 }, { opacity: 0.95, duration: 0.05 }, 2.05);
+      tl.to("#d1-flash", { opacity: 0, duration: 0.35, ease: "power2.out" }, 2.1);
+      window.RiftfallFilm.draw(document.getElementById("d1-cv"), 14.2, { still: true });
+
+      // 2. words darken from the field colour to ink, rows land
+      q("#d2 .d-line span").forEach((w, i) =>
+        tl.fromTo(w, { color: "#f3b2ac" }, { color: "#1b0f13", duration: 0.12, ease: "none" }, 0.05 + 4.2 + i * 0.08));
+      q(".d2-row").forEach((r, i) =>
+        tl.fromTo(r, { opacity: 0, x: -60 }, { opacity: 1, x: 0, duration: 0.45, ease: "expo.out" }, 4.2 + 0.7 + i * 0.22));
+
+      // 3. the whole line blurs in, the thread piles up
+      tl.fromTo("#d3 .d-line", { opacity: 0, filter: "blur(14px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 8.45);
+      q(".d3-b").forEach((b, i) =>
+        tl.fromTo(b, { opacity: 0, scale: 0.6, transformOrigin: i % 2 ? "100% 100%" : "0% 100%" }, { opacity: 1, scale: 1, duration: 0.32, ease: "back.out(1.6)" }, 8.4 + 0.5 + i * 0.42));
+
+      // 4. "somewhere else" leaves the frame
+      blurIn(q("#d4-a span"), 12.65, 0.08);
+      blurIn(q("#d4-b span"), 13.1, 0.08);
+      tl.to("#d4-b", { x: 2100, filter: "blur(18px)", duration: 0.45, ease: "power3.in" }, 15.4);
+
+      // 5. letters of "nothing" arrive last
+      blurIn(q("#d5 .d-line span"), 16.85, 0.14);
+      window.__timelines["doubt"] = tl;
+    })();
+  </script>
+</template>

@@ -211,12 +211,14 @@ export function RecordsWorkspace() {
           {work.awards.map((a) => (
             <article className="inbox-item" key={a.id}>
               <div>
-                <h3>{a.type.replaceAll("_", " ")}</h3>
-                <p>
+                <h3>
+                  {a.type.replaceAll("_", " ")} ·
                   {work.entries.find((t) => t.id === a.teamId)?.name ??
                     work.players.find((p) => p.id === a.userId)?.name ??
-                    "Verified player"}{" "}
-                  / place {a.basis.placement}
+                    (a.teamId ? "Team recipient" : "Player recipient")}
+                </h3>
+                <p>
+                  Place {a.basis.placement}
                   {a.revokedAt ? " / revoked" : ""}
                 </p>
                 <p>On-chain publication: deferred</p>

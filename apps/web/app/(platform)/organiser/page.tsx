@@ -6,21 +6,25 @@ export default function Organiser() {
     <>
       <PageHeading title="Organiser workspace." />
       <div className="account-content">
-        <Link className="button secondary" href="/organiser/profiles">
-          Handle reviews
-        </Link>
-        <Link className="button secondary" href="/organiser/eligibility">
-          Readiness & rosters
-        </Link>
-        <Link className="button secondary" href="/results">
-          Result desk
-        </Link>
-        <Link className="button secondary" href="/reviews">
-          Review desk
-        </Link>
-        <Link className="button secondary" href="/records">
-          Achievement desk
-        </Link>
+        <nav className="organiser-tools" aria-label="Organiser tools">
+          <section>
+            <h2>Event setup</h2>
+            <Link href="/competitions">Tournaments &amp; admissions</Link>
+            <Link href="/organiser/profiles">Handle reviews</Link>
+            <Link href="/organiser/eligibility">Readiness &amp; rosters</Link>
+          </section>
+          <section>
+            <h2>Match day</h2>
+            <Link href="/operations">Match operations</Link>
+            <Link href="/broadcast">Broadcast studio</Link>
+          </section>
+          <section>
+            <h2>After the match</h2>
+            <Link href="/results">Result desk</Link>
+            <Link href="/reviews">Review desk</Link>
+            <Link href="/records">Achievement desk</Link>
+          </section>
+        </nav>
         <GovernanceConsole />
       </div>
     </>

@@ -1,3 +1,4 @@
+import { gameSource } from '../results/game-source';
 import { PublicService } from '../public/public.service';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -206,8 +207,9 @@ export class MatchOpsService {
       reason: string;
       replaceDrawId?: string;
     },
+    parent?: Tx,
   ) {
-    return this.database.db.transaction(async (tx) => {
+    return (parent ?? this.database.db).transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       const e = await this.event(tx, i.tournamentId);
       await this.access.resource(
@@ -352,8 +354,9 @@ export class MatchOpsService {
       revision: number;
       reason: string;
     },
+    parent?: Tx,
   ) {
-    return this.database.db.transaction(async (tx) => {
+    return (parent ?? this.database.db).transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       const e = await this.event(tx, i.tournamentId);
       await this.access.resource(
@@ -622,20 +625,24 @@ export class MatchOpsService {
       .from(s.matches)
       .where(eq(s.matches.id, id));
     if (!m) throw new NotFoundException('Match not found');
-    const available = await this.database.db.execute(
-      sql`select 1 from tournaments t join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id where t.id=${m.tournamentId} and g.archived_at is null and t.state not in ('cancelled','archived') and (t.organisation_id is null or o.approved_at is not null and o.suspended_at is null and exists(select 1 from organisation_games og where og.organisation_id=o.id and og.game_id=t.game_id and og.revoked_at is null))`,
+    const available = await this.database.db.execute<{
+      communityOwner: boolean;
+    }>(
+      sql`select (t.category='community' and t.owner_id=${a.userId}) as "communityOwner" from tournaments t join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id where t.id=${m.tournamentId} and g.archived_at is null and t.state not in ('cancelled','archived') and (t.organisation_id is null or o.approved_at is not null and o.suspended_at is null and exists(select 1 from organisation_games og where og.organisation_id=o.id and og.game_id=t.game_id and og.revoked_at is null))`,
     );
     if (!available.rows.length)
       throw new ForbiddenException('Match operations are unavailable');
     let manager = false;
+    let managerDenial: ForbiddenException | undefined;
     try {
       await this.access.resource(a, 'tournament:manage', {
         type: 'tournament',
         id: m.tournamentId,
       });
       manager = true;
-    } catch {
-      /* exact access below */
+    } catch (error) {
+      if (!(error instanceof ForbiddenException)) throw error;
+      managerDenial = error;
     }
     const member = await this.database.db.execute(
       sql`select 1 from match_participants mp join roster_players rp on rp.roster_id=mp.roster_id where mp.match_id=${id} and rp.user_id=${a.userId}`,
@@ -664,8 +671,11 @@ export class MatchOpsService {
       if (!staff)
         throw new ForbiddenException('Current match staff authority required');
     }
-    if (!manager && !member.rows.length && !staff)
+    if (!manager && !member.rows.length && !staff) {
+      if (available.rows[0].communityOwner && managerDenial)
+        throw managerDenial;
       throw new ForbiddenException('Match access denied');
+    }
     const [ops] = await this.database.db
       .select()
       .from(s.matchOperations)
@@ -717,9 +727,10 @@ export class MatchOpsService {
       resource: string;
       reason: string;
     },
+    parent?: Tx,
   ) {
     i.resource = i.resource.trim().toLowerCase();
-    return this.database.db.transaction(async (tx) => {
+    return (parent ?? this.database.db).transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       const [lookup] = await tx
         .select()
@@ -1000,7 +1011,7 @@ export class MatchOpsService {
           );
         if (
           !roles.some((x) => x.capability === 'host') ||
-          !roles.some((x) => x.capability === 'audit') ||
+          (!gameSource(m.id) && !roles.some((x) => x.capability === 'audit')) ||
           (r.rules.broadcastRequired &&
             !roles.some((x) => x.capability === 'broadcast'))
         )

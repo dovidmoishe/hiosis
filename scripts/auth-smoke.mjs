@@ -12,23 +12,25 @@ import { chromium } from 'playwright-core';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const webDir = fileURLToPath(new URL('../apps/web/', import.meta.url));
 const requireWeb = createRequire(new URL('../apps/web/package.json', import.meta.url));
-const origin = 'http://127.0.0.1:3200';
+const origin = 'http://localhost:3200';
+let sessionPublicKey;
 const token = 't'.repeat(43);
 let reviewRequired = false;
 let enabled = false;
 let signedOut = false;
 let profileName = 'Immortalz player';
 let walletReady = false;
+let sessionExpiry = new Date(Date.now() + 900_000).toISOString();
 const fixture = createServer(async (req, res) => {
   const path = req.url.replace('/api/v1/auth/', '');
   const reply = (body, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-  if (path === 'config') return reply({ enabled, rpId: '127.0.0.1', network: 'devnet', sessionSeconds: 900 });
-  if (path === 'otp/start') return reply({ challengeId: '00000000-0000-4000-8000-000000000001', otpEncryptionTargetBundle: 'fixture-target-only', expiresAt: new Date(Date.now() + 300_000).toISOString() });
-  if (path === 'otp/finish') { if(reviewRequired)return reply({reviewRequired:true,recoveryRequestId:'00000000-0000-4000-8000-000000000099'}); signedOut = false; return reply({ token, expiresAt: new Date(Date.now() + 900_000).toISOString(), providerSession: 'fixture-provider-jwt' }); }
+  if (path === 'config') return reply({ enabled, rpId: 'localhost', network: 'devnet', sessionSeconds: 900 });
+  if (path === 'otp/start') { let raw = ''; for await (const chunk of req) raw += chunk; sessionPublicKey = JSON.parse(raw).publicKey; return reply({ challengeId: '00000000-0000-4000-8000-000000000001', otpEncryptionTargetBundle: 'fixture-target-only', expiresAt: new Date(Date.now() + 300_000).toISOString() }); }
+  if (path === 'otp/finish') { if(reviewRequired)return reply({reviewRequired:true,recoveryRequestId:'00000000-0000-4000-8000-000000000099'}); signedOut = false; return reply({ token, expiresAt: sessionExpiry, providerSession: 'fixture-provider-jwt' }); }
   if (req.headers.authorization !== `Bearer ${token}` || signedOut) return reply({ error: { message: 'Sign in to continue' } }, 401);
   if (path === 'me') return reply({
     user: { id: '00000000-0000-4000-8000-000000000002', displayName: profileName, email: 'player@example.com', emailVerified: true, profileComplete: profileName !== 'Immortalz player' },
-    session: { expiresAt: new Date(Date.now() + 900_000).toISOString(), publicKey: `02${'a'.repeat(64)}` }, identity: { organisationId: 'fixture', userId: 'fixture' },
+    session: { expiresAt: sessionExpiry, publicKey: sessionPublicKey }, identity: { organisationId: 'fixture', userId: 'fixture' },
     wallet: { state: walletReady ? 'ready' : 'pending', error: null, accounts: walletReady ? [{ address: 'So11111111111111111111111111111111111111112', network: 'devnet' }] : [] }, passkeys: [], network: 'devnet',
   });
   if (path === 'profile') { let raw = ''; for await (const chunk of req) raw += chunk; profileName = JSON.parse(raw).displayName; return reply({ saved: true }); }
@@ -75,12 +77,26 @@ try {
   reviewRequired=true;
   const held=await context.request.post(`${origin}/api/auth/otp/finish`,{headers:{Origin:origin},data:{fixture:'held-recovery'}});assert.equal(held.status(),200);assert.equal((await held.json()).reviewRequired,true);assert.ok(!(await context.cookies()).some(c=>c.name==='immortalz_session'));
   reviewRequired=false;
+  const timed = await context.request.post(`${origin}/api/auth/otp/finish`, { headers: { Origin: origin }, data: { fixture: 'timed-session' } });
+  assert.equal(timed.status(), 200);
+  const timedCookie = (await context.cookies()).find(c => c.name === 'immortalz_session');
+  assert.equal(Math.floor(timedCookie.expires), Math.floor(Date.parse(sessionExpiry) / 1000));
+  sessionExpiry = null;
   const finish = await context.request.post(`${origin}/api/auth/otp/finish`, { headers: { Origin: origin }, data: { fixture: 'browser-contract' } });
   assert.equal(finish.status(), 200); assert.ok(!JSON.stringify(await finish.json()).includes(token));
   const cookie = (await context.cookies()).find(c => c.name === 'immortalz_session');
+  assert.ok(cookie.expires > Date.now() / 1000 + 300 * 86400);
   assert.equal(cookie.httpOnly, true); assert.equal(cookie.secure, true); assert.equal(cookie.sameSite, 'Strict');
   assert.ok(!(await page.evaluate(() => document.cookie)).includes(token));
-  await page.goto(`${origin}/sign-in`); await page.waitForURL(`${origin}/dashboard`); await page.getByRole('heading', { name: 'Your account.' }).waitFor();
+  await page.goto(`${origin}/sign-in?next=/notifications`);
+  await page.waitForURL(`${origin}/notifications`);
+  const teamPath = '/teams/00000000-0000-4000-8000-000000000123';
+  await page.goto(`${origin}/sign-in?next=${encodeURIComponent(teamPath)}`);
+  await page.waitForURL(origin + teamPath);
+  await page.goto(`${origin}/sign-in?next=https://example.invalid`); await page.waitForURL(`${origin}/dashboard`); await page.getByRole('heading', { name: 'Your account.' }).waitFor();
+  await page.clock.install();
+  await page.clock.fastForward(16 * 60_000);
+  await page.getByRole('heading', { name: 'Your account.' }).waitFor();
   await page.getByLabel('Display name').fill('Competitive Player'); await page.getByRole('button', { name: /Save profile/ }).click();
   await page.getByText('Your player profile is saved.', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('Display name').inputValue(), 'Competitive Player');
@@ -91,6 +107,20 @@ try {
   assert.equal(await page.getByRole('button', { name: /Add a passkey/ }).isVisible(), false);
   await page.getByText('Security & account details', { exact: true }).focus(); await page.keyboard.press('Enter');
   await page.getByRole('button', { name: /Add a passkey/ }).waitFor();
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true } });
+  let enrollment;
+  await page.route('https://api.turnkey.com/**', async route => {
+    const body = route.request().postDataJSON();
+    enrollment = body.parameters.authenticators[0];
+    await route.fulfill({ json: { activity: { status: 'ACTIVITY_STATUS_COMPLETED', result: { createAuthenticatorsResult: { authenticatorIds: ['fixture'] } } } } });
+  });
+  await page.getByRole('button', { name: /Add a passkey/ }).click();
+  await page.getByText('Passkey linked to your existing account.').waitFor();
+  const clientData = JSON.parse(Buffer.from(enrollment.attestation.clientDataJson, 'base64url'));
+  assert.equal(enrollment.challenge, clientData.challenge);
+  assert.equal(clientData.origin, origin);
   await page.getByText('Wallet details', { exact: true }).click();
   await page.getByText('Security & account details', { exact: true }).click();
   for (const width of [320, 390, 768]) {

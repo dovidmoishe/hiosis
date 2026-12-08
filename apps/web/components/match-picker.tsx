@@ -1,24 +1,33 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { competitionRequest as api, message } from "@/lib/competition-client";
 export function MatchPicker({
   onSelect,
   disabled = false,
+  currentMatch,
 }: {
   onSelect: (id: string) => void;
   disabled?: boolean;
+  currentMatch?: { id: string; state: string };
 }) {
   const [events, setEvents] = useState<{ id: string; name: string }[]>([]),
     [matches, setMatches] = useState<
       { id: string; ordinal: number; state: string }[]
     >([]),
     [error, setError] = useState("");
+  const selection = useRef(0);
+  const [tournament, setTournament] = useState("");
+  const [loadingMatches, setLoadingMatches] = useState(false);
   useEffect(() => {
     api<{ items: typeof events }>("competitions", "list")
       .then((d) => setEvents(d.items))
       .catch((e) => setError(message(e)));
   }, []);
   async function load(id: string) {
+    const request = ++selection.current;
+    setTournament(id);
+    setLoadingMatches(Boolean(id));
+    setError("");
     setMatches([]);
     onSelect("");
     if (!id) return;
@@ -27,10 +36,13 @@ export function MatchPicker({
         "operations",
         `public/${id}`,
       );
+      if (request !== selection.current) return;
       setMatches(d.items);
       setError("");
     } catch (e) {
-      setError(message(e));
+      if (request === selection.current) setError(message(e));
+    } finally {
+      if (request === selection.current) setLoadingMatches(false);
     }
   }
   return (
@@ -54,16 +66,24 @@ export function MatchPicker({
       <label>
         Match
         <select
-          disabled={disabled}
+          disabled={disabled || !matches.length}
           aria-label="Match"
           defaultValue=""
           key={matches.map((m) => m.id).join()}
           onChange={(e) => onSelect(e.target.value)}
         >
-          <option value="">Choose a match</option>
+          <option value="">
+            {loadingMatches
+              ? "Loading matches…"
+              : !tournament
+                ? "Choose a tournament first"
+                : !matches.length
+                  ? "No matches available"
+                  : "Choose a match"}
+          </option>
           {matches.map((m) => (
             <option key={m.id} value={m.id}>
-              Match {m.ordinal} / {m.state.replaceAll("_", " ")}
+              Match {m.ordinal} / {(currentMatch?.id === m.id ? currentMatch.state : m.state).replaceAll("_", " ")}
             </option>
           ))}
         </select>

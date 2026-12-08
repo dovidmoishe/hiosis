@@ -243,6 +243,7 @@ export function BroadcastStudio() {
       });
       if (lease.current?.sessionId === l.sessionId)
         lease.current = { ...l, ...s };
+      setError("");
       setHealth(s.state);
     } catch (e) {
       setError(message(e));
@@ -288,11 +289,11 @@ export function BroadcastStudio() {
           </p>
         )}
         {status && !status.configured && (
-          <p role="status">Broadcast service is awaiting configuration.</p>
+          <p id="broadcast-configuration" role="status">Broadcast service is awaiting configuration.</p>
         )}
         <p className="stream-status" role="status">
           <span />
-          {health.replaceAll("_", " ")}
+          {health === "preview" ? "Private preview" : health.replaceAll("_", " ")}
         </p>
         <video
           className="broadcast-preview"
@@ -344,10 +345,10 @@ export function BroadcastStudio() {
                 disabled={
                   busy || !approved || !!lease.current || !status?.configured
                 }
+                aria-describedby={status && !status.configured ? "broadcast-configuration" : undefined}
                 onClick={() => void publish()}
               >
                 Go live
-                <Icon name="arrow" />
               </button>
               {lease.current && (
                 <button
@@ -371,7 +372,6 @@ export function BroadcastStudio() {
             rel="noreferrer"
           >
             Open public playback
-            <Icon name="arrow" />
           </Link>
         )}
         <p className="muted">

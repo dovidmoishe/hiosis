@@ -476,6 +476,18 @@ try {
   );
   assert.equal(participantView.status(), 200);
   assert.equal((await participantView.json()).room, "PRIVATE-OPS-ROOM");
+  // The owner still needs a current staff proof to open private controls.
+  await db.update(schema.authSessions).set({staffVerifiedUntil: null})
+    .where(eq(schema.authSessions.id, staff.session.id));
+  const unverifiedOwner = await context.request.get(`${origin}/api/operations/match/${match.id}`);
+  assert.equal(unverifiedOwner.status(), 403);
+  assert.match((await unverifiedOwner.json()).error.message, /verify your passkey/i);
+  const outsider = await account("Unrelated spectator", false);
+  const outsiderView = await context.request.get(`${origin}/api/operations/match/${match.id}`, {
+    headers: { Cookie: `immortalz_session=${outsider.token}` },
+  });
+  assert.equal(outsiderView.status(), 403);
+  assert.equal((await outsiderView.json()).error.message, "Match access denied");
   const publicSchedule = await (
     await browser.newContext()
   ).request.get(`${origin}/api/operations/public/${event.id}`);

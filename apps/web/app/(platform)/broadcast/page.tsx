@@ -1,3 +1,10 @@
-import { PageHeading } from '@/components/shell';
-import { BroadcastStudio } from '@/components/broadcast-studio';
-export default function Broadcast(){return <><PageHeading title="Go live." description="Approved feeds. Front-row access."/><div className="account-content"><BroadcastStudio/></div></>;}
+import { MemberWorkspace } from "@/components/member-workspace";
+import { BroadcastStudio } from "@/components/broadcast-studio";
+
+export default function Page() {
+  return (
+    <MemberWorkspace title="Go live." path="/broadcast">
+      <BroadcastStudio />
+    </MemberWorkspace>
+  );
+}

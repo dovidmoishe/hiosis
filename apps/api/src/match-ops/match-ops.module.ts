@@ -147,6 +147,7 @@ class OperationsController {
     AdminModule,
     PublicModule,
   ],
+  exports: [MatchOpsService],
   controllers: [OperationsController],
   providers: [MatchOpsService, PrincipalGuard],
 })

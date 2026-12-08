@@ -92,7 +92,24 @@ try{
   const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}});
   const pair=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
   await cdp.send('WebAuthn.addCredential',{authenticatorId,credential:{credentialId:credentialId.toString('base64'),isResidentCredential:true,rpId:'localhost',privateKey:pair.privateKey.export({type:'pkcs8',format:'der'}).toString('base64'),userHandle:randomBytes(16).toString('base64'),signCount:0}});
-  await page.getByRole('button',{name:'Verify passkey'}).click();await page.getByRole('heading',{name:'Control room.',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Verify passkey', exact:true}).click();
+  const prompt = page.getByRole('button',{name:'Open passkey prompt'});
+  await prompt.waitFor();
+  assert.equal(verified, false);
+  const issuedChallenge = challenge;
+  await page.evaluate(() => {
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    Object.defineProperty(navigator.credentials, 'get', {configurable:true, value: (...args) => {
+      Object.defineProperty(navigator.credentials, 'get', {configurable:true, value:get});
+      throw new DOMException('Dismissed', 'NotAllowedError');
+    }});
+  });
+  await prompt.click();
+  await page.getByText(/Passkey approval did not finish/).waitFor();
+  assert.equal(verified, false);
+  await prompt.click();
+  await page.getByRole('heading',{name:'Control room.',exact:true}).waitFor();
+  assert.equal(challenge, issuedChallenge);
   assert.equal(await page.getByRole('navigation',{name:'Administration'}).getByRole('link',{name:'Overview',exact:true}).getAttribute('aria-current'),'page');
   assert.ok(!(await page.content()).includes(token));
   await mkdir(`${root}.local/verification`,{recursive:true});
@@ -107,11 +124,16 @@ try{
     for(const [route,heading] of [['','Control room.'],['/staff','Staff access.'],['/activity','Activity.']]){
       await page.goto(`${origin}/admin${route}`);await page.getByRole('heading',{name:heading,exact:true}).waitFor();
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${width}px ${route} overflows`);
+      if (route === '/staff' && width <= 390) {
+        const grants = page.getByRole('region',{name:'Staff permission records'});
+        assert.ok(await grants.evaluate(el=>el.scrollWidth<=el.clientWidth),'Grant actions require horizontal scrolling');
+      }
     }
   }
-  await page.setViewportSize({width:390,height:844});await page.goto(`${origin}/admin`);await page.getByRole('heading',{name:'Control room.',exact:true}).waitFor();
+  await page.setViewportSize({width:390,height:844});await page.goto(`${origin}/admin`);await page.getByRole('button',{name:'Staff menu'}).click();await page.getByRole('navigation',{name:'Administration'}).waitFor();await page.getByRole('button',{name:'Close menu'}).click();await page.getByRole('heading',{name:'Control room.',exact:true}).waitFor();
   await page.screenshot({path:`${root}.local/verification/admin-mobile.png`,fullPage:true});
   await page.goto(`${origin}/admin/governance`);await page.getByRole('heading',{name:'Governance.',exact:true}).waitFor();
+  await page.getByText('Create an organisation',{exact:true}).click();
   const createForm=page.getByRole('button',{name:'Create organisation',exact:true}).locator('..');
   await createForm.getByLabel('Name',{exact:true}).fill('Governance UI test');await createForm.getByLabel('Public slug').fill('governance-ui-test');await createForm.getByLabel('Owner').selectOption('00000000-0000-4000-8000-000000000004');await createForm.getByLabel('Reason').fill('Create reviewed organisation');await createForm.getByRole('button').click();
   await page.getByLabel('Organisation',{exact:true}).selectOption('00000000-0000-4000-8000-000000000040');
@@ -123,6 +145,7 @@ try{
   await page.getByLabel('Tournament',{exact:true}).selectOption('00000000-0000-4000-8000-000000000050');
   const eventPanel=page.getByRole('heading',{name:'Tournament staff',exact:true}).locator('..');const eventLookup=eventPanel.getByRole('button',{name:'Find account',exact:true}).locator('..');await eventLookup.getByLabel('Staff email').fill('reviewer@example.com');await eventLookup.getByRole('button').click();
   const matchForm=page.getByRole('button',{name:'Save match assignment'}).locator('..');await matchForm.getByLabel('Match',{exact:true}).selectOption('00000000-0000-4000-8000-000000000051');await matchForm.getByLabel('Staff account').selectOption('00000000-0000-4000-8000-000000000004');await matchForm.getByLabel('Role',{exact:true}).selectOption('verify');await matchForm.getByLabel('Reason').fill('Assign independent reviewer');await matchForm.getByRole('button').click();
+  await page.getByText('Recovery reviews',{exact:true}).click();
   const reviewForm=page.getByRole('button',{name:'Record review',exact:true}).locator('..');await reviewForm.getByLabel('Reason').fill('Identity reviewed independently');await reviewForm.getByRole('button').click();await page.getByRole('heading',{name:'Recovery requester / approved'}).waitFor();
   for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Governance ${width}px overflow`);}
   await page.screenshot({path:`${root}.local/verification/governance-desktop.png`,fullPage:true});
@@ -130,7 +153,7 @@ try{
   assert.equal((await context.request.post(`${origin}/api/governance/anything`,{headers:{Origin:origin},data:{}})).status(),404);
   capabilities=[];await page.goto(`${origin}/organiser`);await page.getByRole('heading',{name:'Organiser workspace.',exact:true}).waitFor();await page.getByLabel('Organisation',{exact:true}).selectOption('00000000-0000-4000-8000-000000000040');await page.getByRole('button',{name:'Save profile'}).waitFor();assert.equal(await page.getByRole('navigation',{name:'Administration'}).count(),0);
   capabilities=['admin:access'];await page.goto(`${origin}/admin`);
-  assert.equal(await page.getByRole('navigation',{name:'Administration'}).getByRole('link',{name:'Staff access',exact:true}).count(),0);
+  assert.equal(await page.getByRole('navigation',{name:'Administration'}).getByRole('link',{name:'Permissions',exact:true}).count(),0);
   await page.goto(`${origin}/admin/staff`);await page.getByRole('heading',{name:'Staff access required.'}).waitFor();
   available=false;await page.goto(`${origin}/admin`);await page.getByRole('heading',{name:'Connection interrupted.'}).waitFor();
   assert.deepEqual(errors,[]);

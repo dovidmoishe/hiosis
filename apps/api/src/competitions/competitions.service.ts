@@ -1,3 +1,4 @@
+import { MatchOpsService } from '../match-ops/match-ops.service';
 import { PublicService } from '../public/public.service';
 import {
   BadRequestException,
@@ -45,6 +46,7 @@ export type EventInput = {
 export class CompetitionsService {
   constructor(
     private readonly database: DatabaseService,
+    private readonly operations: MatchOpsService,
     private readonly publicViews: PublicService,
     private readonly access: AccessService,
     private readonly eligibility: EligibilityService,
@@ -218,10 +220,283 @@ export class CompetitionsService {
       throw new BadRequestException('Invalid competition rules');
     return v;
   }
-  async save(a: Principal, i: EventInput) {
+  async prepareLanFixture(a: Principal) {
+    if (
+      process.env.LOCAL_TOURNAMENT_SETUP !== '1' ||
+      process.env.NODE_ENV === 'production'
+    )
+      throw new NotFoundException();
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      await this.platform(a, tx);
+      const [event] = await tx
+        .select()
+        .from(s.tournaments)
+        .where(eq(s.tournaments.slug, 'lan-duel-falcon-vs-zanta'))
+        .for('update');
+      if (!event)
+        throw new ConflictException('Open LAN Duel registration first.');
+      await this.access.resource(
+        a,
+        'tournament:manage',
+        { type: 'tournament', id: event.id },
+        tx,
+      );
+      const matches = await tx
+        .select()
+        .from(s.matches)
+        .where(
+          and(
+            eq(s.matches.tournamentId, event.id),
+            sql`${s.matches.state}<>'cancelled'`,
+          ),
+        );
+      if (matches.length === 1 && matches[0].scheduledAt)
+        return { matchId: matches[0].id };
+      if (
+        ![
+          'registration_open',
+          'registration_closed',
+          'participants_locked',
+        ].includes(event.state) ||
+        matches.length
+      )
+        throw new ConflictException(
+          'This event has already advanced. Review its match operations.',
+        );
+      const applications = await tx
+        .select({
+          id: s.applications.id,
+          state: s.applications.state,
+          name: s.teams.name,
+        })
+        .from(s.applications)
+        .innerJoin(s.teams, eq(s.teams.id, s.applications.teamId))
+        .where(
+          and(
+            eq(s.applications.tournamentId, event.id),
+            sql`${s.applications.state} not in ('withdrawn','rejected')`,
+          ),
+        );
+      if (
+        applications.some(
+          (row) =>
+            !['Falcon', 'Zanta'].includes(row.name) ||
+            !['submitted', 'under_review', 'accepted'].includes(row.state),
+        )
+      )
+        throw new ConflictException(
+          'Review the admission queue before continuing.',
+        );
+      const missing = ['Falcon', 'Zanta'].filter(
+        (name) => !applications.some((row) => row.name === name),
+      );
+      if (missing.length) {
+        if (
+          event.registrationClosesAt <= (await this.clock(tx)) ||
+          event.state !== 'registration_open'
+        )
+          throw new ConflictException(
+            'Registration closed before both teams applied.',
+          );
+        return { missing };
+      }
+      const reason = 'Schedule the local Falcon vs Zanta fixture';
+      for (const row of applications.filter(
+        (row) => row.state !== 'accepted',
+      )) {
+        const result = await this.admission(
+          a,
+          { id: event.id, applicationId: row.id, action: 'accept', reason },
+          tx,
+        );
+        if ('blocked' in result && result.blocked)
+          throw new ConflictException(
+            row.name + ' did not pass admission eligibility.',
+          );
+      }
+      let version = event.version;
+      if (event.state === 'registration_open')
+        await this.transition(
+          a,
+          { id: event.id, version: version++, action: 'close', reason },
+          tx,
+        );
+      if (event.state !== 'participants_locked') {
+        const lock = await this.transition(
+          a,
+          { id: event.id, version, action: 'lock', reason },
+          tx,
+        );
+        if (lock.state !== 'participants_locked')
+          throw new ConflictException('Roster eligibility requires review.');
+      }
+      const draft = await this.operations.draft(
+        a,
+        {
+          tournamentId: event.id,
+          revision: 0,
+          method: 'random',
+          order: [],
+          reason,
+        },
+        tx,
+      );
+      if (!('id' in draft))
+        throw new ConflictException('Draw eligibility requires review.');
+      const publication = await this.operations.publish(
+        a,
+        {
+          tournamentId: event.id,
+          drawId: draft.id,
+          revision: draft.revision,
+          reason,
+        },
+        tx,
+      );
+      if (!('matches' in publication) || publication.matches !== 1)
+        throw new ConflictException(
+          'The two-team draw could not be published.',
+        );
+      const [match] = await tx
+        .select()
+        .from(s.matches)
+        .where(eq(s.matches.tournamentId, event.id));
+      await this.operations.schedule(
+        a,
+        {
+          matchId: match.id,
+          version: match.version,
+          startsAt: event.startsAt.toISOString(),
+          durationMinutes: 30,
+          preparationMinutes: 0,
+          resource: '',
+          reason,
+        },
+        tx,
+      );
+      return { matchId: match.id };
+    });
+  }
+  async setupLanDuel(a: Principal) {
+    if (
+      process.env.LOCAL_TOURNAMENT_SETUP !== '1' ||
+      process.env.NODE_ENV === 'production'
+    )
+      throw new NotFoundException();
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      await this.platform(a, tx);
+      const slug = 'lan-duel-falcon-vs-zanta';
+      const [existing] = await tx
+        .select()
+        .from(s.tournaments)
+        .where(eq(s.tournaments.slug, slug));
+      if (existing) {
+        const now = await this.clock(tx);
+        if (
+          ['registration_open', 'registration_closed'].includes(
+            existing.state,
+          ) &&
+          existing.registrationClosesAt <= now
+        ) {
+          await this.access.resource(
+            a,
+            'tournament:manage',
+            { type: 'tournament', id: existing.id },
+            tx,
+          );
+          const reason = 'Reschedule expired local rehearsal before the draw';
+          const deadlines = {
+            registrationClosesAt: new Date(+now + 30 * 60000),
+            participantLockAt: new Date(+now + 45 * 60000),
+            startsAt: new Date(+now + 60 * 60000),
+          };
+          await tx
+            .update(s.tournaments)
+            .set({ ...deadlines, version: existing.version + 1 })
+            .where(eq(s.tournaments.id, existing.id));
+          await this.log(tx, a, existing.id, 'local_rescheduled', reason, {
+            previousStart: existing.startsAt,
+            ...deadlines,
+          });
+          await this.notify(tx, existing, 'admission_changed', reason);
+          if (existing.state === 'registration_closed')
+            await this.transition(
+              a,
+              {
+                id: existing.id,
+                version: existing.version + 1,
+                action: 'open',
+                reason,
+              },
+              tx,
+            );
+          return { id: existing.id, state: 'registration_open' };
+        }
+        return { id: existing.id, state: existing.state };
+      }
+
+      const [setup] = (
+        await tx.execute<{ gameId: string; policyId: string }>(sql`
+        select g.id as "gameId", p.id as "policyId" from games g
+        join eligibility_policies p on p.game_id=g.id and p.tournament_id is null
+        where g.slug='lan-duel' and g.archived_at is null and g.published_at is not null
+        and p.revision=1 and p.published_at is not null and p.requirements->>'mode'='preparation'
+      `)
+      ).rows;
+      if (!setup)
+        throw new ConflictException(
+          'Publish LAN Duel preparation policy revision 1 first.',
+        );
+      const now = await this.clock(tx);
+      const minutesFromNow = (minutes: number) =>
+        new Date(+now + minutes * 60_000).toISOString();
+      const reason = 'Local Falcon vs Zanta LAN test';
+      const event = await this.save(
+        a,
+        {
+          ...setup,
+          category: 'community',
+          name: 'Falcon vs Zanta',
+          description: 'Two-team LAN Duel test tournament.',
+          capacity: 2,
+          registrationOpensAt: minutesFromNow(-5),
+          registrationClosesAt: minutesFromNow(30),
+          participantLockAt: minutesFromNow(45),
+          startsAt: minutesFromNow(60),
+          format: 'single_elimination',
+          rosterMin: 1,
+          rosterMax: 1,
+          lineupSize: 1,
+          rules: {},
+          reason,
+        },
+        tx,
+        slug,
+      );
+      await this.transition(
+        a,
+        { id: event.id, version: event.version, action: 'publish', reason },
+        tx,
+      );
+      const { state } = await this.transition(
+        a,
+        { id: event.id, version: event.version + 1, action: 'open', reason },
+        tx,
+      );
+      return { id: event.id, state };
+    });
+  }
+  async save(
+    a: Principal,
+    i: EventInput,
+    parent?: Tx,
+    slug: string = randomUUID(),
+  ) {
     const reason = this.reason(i.reason),
       rules = this.rules(i.rules);
-    return this.database.db.transaction(async (tx) => {
+    return (parent ?? this.database.db).transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       await this.access.session(a, false, tx);
       const game = await this.eligibility.lockGame(tx, i.gameId);
@@ -359,7 +634,7 @@ export class CompetitionsService {
             .returning()
         : await tx
             .insert(s.tournaments)
-            .values({ ...values, slug: randomUUID() })
+            .values({ ...values, slug })
             .returning();
       const previous = await tx
         .select()
@@ -468,7 +743,83 @@ export class CompetitionsService {
     const rules = await this.database.db.transaction((tx) =>
       this.rule(tx, id, false),
     );
-    return { event, rules };
+    const automation = await this.marketSettings(this.database.db, id);
+    const [prizePayment] = await this.database.db
+      .select({
+        status: s.tournamentPrizePayments.status,
+        reason: s.tournamentPrizePayments.reason,
+        signature: s.tournamentPrizePayments.signature,
+        snapshot: s.tournamentPrizePayments.snapshotId,
+        recipients: s.tournamentPrizePayments.recipients,
+        amounts: s.tournamentPrizePayments.amounts,
+      })
+      .from(s.tournamentPrizePayments)
+      .where(eq(s.tournamentPrizePayments.tournamentId, id));
+    return { event, rules, automation, prizePayment: prizePayment ?? null };
+  }
+  private async marketSettings(db: Pick<Tx, 'execute'>, id: string) {
+    const {
+      rows: [settings],
+    } =
+      await db.execute(sql`select enabled,lead_hours as "leadHours",seed,budget,
+      (select coalesce(sum(seed),0)::text from fixture_funding where tournament_id=${id}) as committed, funding_issue as issue,
+      (select coalesce(json_agg(json_build_object('id',m.id,'ordinal',m.ordinal,'cutoff',to_timestamp(f.cutoff_seconds)) order by m.ordinal),'[]'::json)
+       from fixture_funding f join matches m on m.id=f.match_id
+       where f.tournament_id=${id} and f.seed>0 and f.signed_transaction is null and m.started_at is null
+         and m.state in ('scheduled','awaiting_attendance') and floor(extract(epoch from m.scheduled_at)) is distinct from f.cutoff_seconds) as reviews
+      from market_automation where tournament_id=${id}`);
+    return settings ?? null;
+  }
+  async saveMarketSettings(
+    a: Principal,
+    i: {
+      id: string;
+      enabled: boolean;
+      leadHours: number;
+      seed: number;
+      budget: number;
+    },
+  ) {
+    if (i.budget < i.seed)
+      throw new BadRequestException('Budget must cover at least one fixture');
+    return this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      await this.lock(tx, i.id);
+      await this.access.resource(
+        a,
+        'tournament:manage',
+        { type: 'tournament', id: i.id },
+        tx,
+      );
+      await tx.execute(
+        sql`select tournament_id from market_automation where tournament_id=${i.id} for update`,
+      );
+      const current = await this.marketSettings(tx, i.id);
+      if (Number(current?.committed ?? 0) > i.budget)
+        throw new ConflictException('Budget must cover all committed funding');
+      const values = {
+        enabled: i.enabled,
+        leadHours: i.leadHours,
+        seed: i.seed,
+        budget: i.budget,
+      };
+      await tx
+        .insert(s.marketAutomation)
+        .values({ tournamentId: i.id, ...values })
+        .onConflictDoUpdate({
+          target: s.marketAutomation.tournamentId,
+          set: { ...values, fundingIssue: null },
+        });
+      await this.log(
+        tx,
+        a,
+        i.id,
+        'market_settings',
+        'Updated Devnet market automation',
+        values,
+      );
+      return this.marketSettings(tx, i.id);
+    });
   }
   async detail(id: string) {
     const { event, rules, requirements, organiser } =
@@ -485,9 +836,10 @@ export class CompetitionsService {
       capacity?: number;
       closesAt?: string;
     },
+    parent?: Tx,
   ) {
     const reason = this.reason(i.reason);
-    return this.database.db.transaction(async (tx) => {
+    return (parent ?? this.database.db).transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       const e = await this.lock(tx, i.id);
       await this.access.resource(
@@ -931,9 +1283,10 @@ export class CompetitionsService {
       reason: string;
       offerId?: string;
     },
+    parent?: Tx,
   ) {
     const reason = this.reason(i.reason);
-    return this.database.db.transaction(async (tx) => {
+    return (parent ?? this.database.db).transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       const e = await this.lock(tx, i.id),
         now = await this.clock(tx);

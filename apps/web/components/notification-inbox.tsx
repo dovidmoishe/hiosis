@@ -150,7 +150,7 @@ export function NotificationInbox() {
                     <PublicTime value={n.createdAt} />
                     {n.essential ? " / essential" : ""}
                   </p>
-                  {target && <Link href={target}>View update</Link>}
+                  {target && <Link href={target} aria-label={`View update: ${n.type.replaceAll(/[._:-]/g, " ")} on ${new Date(n.createdAt).toLocaleString()}`}>View update</Link>}
                   {delivery && (
                     <p className="muted">
                       Email: {delivery.state}

@@ -435,7 +435,7 @@ async function account(startIp?: string) {
     ...flow,
     ...(result.body as {
       token: string;
-      expiresAt: string;
+      expiresAt: string | null;
       userId: string;
       providerSession: string;
     }),
@@ -640,6 +640,52 @@ void test('session exchange proves key possession, consumes the nonce, and rejec
   );
 });
 
+void test('local player sign-in outlives provider access, requires fresh staff proof and remains revocable', async () => {
+  const previousMode = process.env.NODE_ENV;
+  const previousFlag = process.env.LOCAL_PERSISTENT_SIGN_IN;
+  try {
+    process.env.NODE_ENV = 'development';
+    process.env.LOCAL_PERSISTENT_SIGN_IN = '1';
+    const first = await account(randomUUID());
+    assert.equal(first.expiresAt, null);
+    const claims = provider.sessions.get(first.providerSession)!;
+    assert.ok(claims.expiresAt.getTime() <= Date.now() + 900_000);
+    claims.expiresAt = new Date(0);
+    const { session } = await auth.authenticate(first.token);
+    const actor = {
+      userId: first.userId,
+      sessionId: session.id,
+      capabilities: new Set<string>(),
+    };
+    const access = app.get(AccessService);
+    await access.session(actor, false);
+    await assert.rejects(access.session(actor, true), /Verify your passkey/);
+    assert.equal((await auth.me(first.token)).session.expiresAt, null);
+    process.env.LOCAL_PERSISTENT_SIGN_IN = '0';
+    await assert.rejects(
+      auth.authenticate(first.token),
+      /expired or is invalid/,
+    );
+    process.env.LOCAL_PERSISTENT_SIGN_IN = '1';
+    process.env.NODE_ENV = 'production';
+    await assert.rejects(
+      auth.authenticate(first.token),
+      /expired or is invalid/,
+    );
+    process.env.NODE_ENV = 'development';
+    await auth.logout(first.token);
+    await assert.rejects(
+      auth.authenticate(first.token),
+      /expired or is invalid/,
+    );
+  } finally {
+    if (previousMode === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousMode;
+    if (previousFlag === undefined) delete process.env.LOCAL_PERSISTENT_SIGN_IN;
+    else process.env.LOCAL_PERSISTENT_SIGN_IN = previousFlag;
+  }
+});
+
 void test('expired, disabled and identity-revoked accounts cannot use protected endpoints', async () => {
   const first = await account();
   await database.db
@@ -760,7 +806,10 @@ void test(
 );
 
 // Staff tests use real WebAuthn signatures and the same HTTP/session/database path.
-async function staffAccount(capabilities = ['admin:access']) {
+async function staffAccount(
+  capabilities = ['admin:access'],
+  coseEncoded = false,
+) {
   // Distinct simulated clients keep unrelated staff scenarios out of the shared
   // signup-IP quota; production limits and the dedicated quota test stay intact.
   const member = await account(randomUUID());
@@ -770,11 +819,16 @@ async function staffAccount(capabilities = ['admin:access']) {
     .where(eq(schema.authIdentities.userId, member.userId));
   const key = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const jwk = key.publicKey.export({ format: 'jwk' });
-  const publicKey = Buffer.concat([
-    Buffer.from([4]),
-    Buffer.from(jwk.x!, 'base64url'),
-    Buffer.from(jwk.y!, 'base64url'),
-  ]).toString('hex');
+  const x = Buffer.from(jwk.x!, 'base64url'),
+    y = Buffer.from(jwk.y!, 'base64url');
+  const publicKey = coseEncoded
+    ? Buffer.concat([
+        Buffer.from('a5010203262001215820', 'hex'),
+        x,
+        Buffer.from('225820', 'hex'),
+        y,
+      ]).toString('base64url')
+    : Buffer.concat([Buffer.from([4]), x, y]).toString('hex');
   const credentialId = Buffer.from(randomUUID()).toString('base64url');
   provider.authenticators.set(identity.turnkeyUserId, [
     {
@@ -992,7 +1046,7 @@ void test('wrong origin, missing user verification and wrong signatures fail clo
 });
 
 void test('staff proof is bound to one session and prevents challenge substitution and counter rollback', async () => {
-  const staff = await staffAccount();
+  const staff = await staffAccount(['admin:access'], true);
   const other = await staffAccount();
   const challenge = await staff.options();
   await other
@@ -6803,4 +6857,233 @@ void test('P18 private media retention honours competition review holds and dele
     .from(schema.resultRevisions)
     .where(eq(schema.resultRevisions.id, f.result.id));
   assert.equal(history.state, 'verified');
+});
+
+void test('local duel setup requires verified staff and opens one event across concurrent clicks', async () => {
+  const previous = process.env.LOCAL_TOURNAMENT_SETUP;
+  const staff = await staffAccount(['admin:access', 'staff:manage']);
+  await database.db
+    .update(schema.users)
+    .set({ profileCompletedAt: new Date() })
+    .where(eq(schema.users.id, staff.userId));
+  const setup = () =>
+    request(app.getHttpServer())
+      .post('/api/v1/competitions/local-setup')
+      .set('Authorization', `Bearer ${staff.token}`)
+      .send({});
+  try {
+    delete process.env.LOCAL_TOURNAMENT_SETUP;
+    await setup().expect(404);
+    process.env.LOCAL_TOURNAMENT_SETUP = '1';
+    await setup().expect(403);
+    const challenge = await staff.options();
+    await staff
+      .verifyStaff(
+        challenge.challengeId,
+        staff.assertion(challenge.options.challenge),
+      )
+      .expect(200);
+    await setup().expect(409);
+    const [game] = await database.db
+      .insert(schema.games)
+      .values({
+        slug: 'lan-duel',
+        name: 'LAN Duel',
+        rosterMin: 1,
+        rosterMax: 1,
+        lineupSize: 1,
+        requiredActiveMembers: 1,
+        publishedAt: new Date(),
+        policy: {
+          catalogueVersion: 1,
+          formats: ['single_elimination'],
+          substitutes: 0,
+          inviteHours: 168,
+          transferHours: 24,
+        },
+      })
+      .returning();
+    await database.db.insert(schema.eligibilityPolicies).values({
+      gameId: game.id,
+      revision: 1,
+      createdBy: staff.userId,
+      requirements: REQUIREMENTS,
+      publishedAt: new Date(),
+    });
+    const [first, second] = await Promise.all([setup(), setup()]);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.deepEqual(second.body, first.body);
+    const created: unknown = first.body;
+    assert.ok(
+      created &&
+        typeof created === 'object' &&
+        'id' in created &&
+        'state' in created,
+    );
+    assert.equal(created.state, 'registration_open');
+    const eventId = created.id;
+    assert.ok(typeof eventId === 'string');
+    const events = await database.db
+      .select()
+      .from(schema.tournaments)
+      .where(eq(schema.tournaments.gameId, game.id));
+    assert.equal(events.length, 1);
+    assert.equal(events[0].capacity, 2);
+    assert.equal(events[0].version, 3);
+    // The first team's application can outlive the original rehearsal window.
+    const advance = () =>
+      request(app.getHttpServer())
+        .post('/api/v1/competitions/local-fixture')
+        .set('Authorization', `Bearer ${staff.token}`)
+        .send({});
+    for (const name of ['Falcon', 'Zanta']) {
+      const waiting = await advance().expect(200);
+      const progress: unknown = waiting.body;
+      assert.ok(
+        progress && typeof progress === 'object' && 'missing' in progress,
+      );
+      assert.ok(
+        Array.isArray(progress.missing) && progress.missing.includes(name),
+      );
+      const player = await p07Player(game.id);
+      const team = await p07Team(player, game.id, name);
+      await request(app.getHttpServer())
+        .post('/api/v1/competitions/apply')
+        .set('Authorization', `Bearer ${player.token}`)
+        .send({
+          id: eventId,
+          teamId: team.id,
+          rosterUserIds: [player.userId],
+        })
+        .expect(200);
+    }
+    const elapsed = new Date(Date.now() - 60000);
+    await database.db
+      .update(schema.tournaments)
+      .set({
+        state: 'registration_closed',
+        registrationClosesAt: elapsed,
+        participantLockAt: elapsed,
+        startsAt: elapsed,
+      })
+      .where(eq(schema.tournaments.id, eventId));
+    await setup().expect(200);
+    const [ready, retry] = await Promise.all([advance(), advance()]);
+    assert.equal(ready.status, 200, JSON.stringify(ready.body));
+    const scheduled: unknown = ready.body;
+    assert.ok(
+      scheduled && typeof scheduled === 'object' && 'matchId' in scheduled,
+    );
+    assert.ok(typeof scheduled.matchId === 'string');
+    assert.deepEqual(retry.body, ready.body);
+    const matches = await database.db
+      .select()
+      .from(schema.matches)
+      .where(eq(schema.matches.tournamentId, eventId));
+    assert.equal(matches.length, 1);
+    const [rescheduled] = await database.db
+      .select()
+      .from(schema.tournaments)
+      .where(eq(schema.tournaments.id, eventId));
+    assert.ok(rescheduled.startsAt > elapsed);
+    assert.equal(
+      matches[0].scheduledAt?.getTime(),
+      rescheduled.startsAt.getTime(),
+    );
+  } finally {
+    if (previous === undefined) delete process.env.LOCAL_TOURNAMENT_SETUP;
+    else process.env.LOCAL_TOURNAMENT_SETUP = previous;
+  }
+});
+
+void test('connected knockout finish authenticates the fixture, replays a draw and publishes one decisive revision', async () => {
+  const f = await p11Setup();
+  const draw = (
+    await p11Post(f.root.token, 'draft', {
+      tournamentId: f.event.id,
+      method: 'random',
+      order: [],
+      revision: 0,
+      reason: 'Prepare the connected knockout fixture',
+    }).expect(200)
+  ).body as { id: string; revision: number };
+  await p11Post(f.root.token, 'publish', {
+    tournamentId: f.event.id,
+    drawId: draw.id,
+    revision: draw.revision,
+    reason: 'Publish the connected fixture draw',
+  }).expect(200);
+  const {
+    rows: [fixture],
+  } = await pool.query<{ id: string; teams: string[] }>(
+    'select p.match_id as id,array_agg(e.team_id order by p.position) teams from match_participants p join entries e on e.id=p.entry_id where p.tournament_id=$1 group by p.match_id having count(*)=2 limit 1',
+    [f.event.id],
+  );
+  const secret = randomUUID();
+  const previous = process.env.GAME_RESULT_SOURCES;
+  process.env.GAME_RESULT_SOURCES = JSON.stringify({
+    [fixture.id]: { publisherId: f.root.userId, secret },
+  });
+  const finish = (body: object, key: string = secret) =>
+    request(app.getHttpServer())
+      .post('/api/v1/matches/' + fixture.id + '/game-events/finish')
+      .set('X-Game-Key', key)
+      .send(body);
+  const tied = {
+    eventId: randomUUID(),
+    teams: fixture.teams,
+    stocks: [0, 0],
+    outcome: 'draw',
+  };
+  try {
+    await finish(tied, 'unassigned').expect(401);
+    await finish(tied).expect(409);
+    await pool.query(
+      "update matches set started_at=now(),state='in_progress' where id=$1",
+      [fixture.id],
+    );
+    await finish({ ...tied, teams: [...fixture.teams].reverse() }).expect(409);
+    await finish({ ...tied, stocks: [1, 1] }).expect(400);
+    await finish({ ...tied, stocks: [0, 3], outcome: 'second' }).expect(400);
+    await finish({ ...tied, outcome: 'first' }).expect(400);
+    assert.equal(
+      ((await finish(tied).expect(200)).body as { status: string }).status,
+      'replay_required',
+    );
+    assert.equal(
+      (
+        await pool.query<{ state: string }>(
+          'select state from matches where id=$1',
+          [fixture.id],
+        )
+      ).rows[0].state,
+      'in_progress',
+    );
+    const decisive = {
+      ...tied,
+      eventId: randomUUID(),
+      stocks: [0, 2],
+      outcome: 'second',
+    };
+    const [first, retry] = await Promise.all([
+      finish(decisive).expect(200),
+      finish(decisive).expect(200),
+    ]);
+    assert.equal((first.body as { status: string }).status, 'published');
+    assert.deepEqual(first.body, retry.body);
+    await finish({ ...decisive, stocks: [0, 1] }).expect(409);
+    await finish({ ...decisive, eventId: randomUUID() }).expect(409);
+    assert.equal(
+      ((await finish(tied).expect(200)).body as { status: string }).status,
+      'replay_required',
+    );
+    const { rows } = await pool.query(
+      "select p.position, r.observation_basis from result_revisions r join result_scores s on s.result_revision_id=r.id join match_participants p on p.id=s.participant_id where r.match_id=$1 and r.state='verified' and s.outcome='win'",
+      [fixture.id],
+    );
+    assert.deepEqual(rows, [{ position: 2, observation_basis: 'game_event' }]);
+  } finally {
+    if (previous === undefined) delete process.env.GAME_RESULT_SOURCES;
+    else process.env.GAME_RESULT_SOURCES = previous;
+  }
 });

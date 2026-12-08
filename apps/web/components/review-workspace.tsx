@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { competitionRequest as api, message } from "@/lib/competition-client";
 import { MatchPicker } from "./match-picker";
 import { VerifyStaff } from "./admin-controls";
-import { Icon } from "./icons";
 type Case = {
   id: string;
   version: number;
@@ -95,15 +94,17 @@ export function ReviewWorkspace() {
         items: Case[];
         staff: boolean;
         auditor: boolean;
-        viewExpiresAt: string;
+        viewExpiresAt: string | null;
       }>("reviews", `match/${id}`);
       if (stamp !== epoch.current) return;
-      const remaining = +new Date(d.viewExpiresAt) - Date.now();
-      if (remaining <= 0) {
-        expire();
-        return;
+      if (d.viewExpiresAt) {
+        const remaining = Date.parse(d.viewExpiresAt) - Date.now();
+        if (remaining <= 0) {
+          expire();
+          return;
+        }
+        expiryTimer.current = setTimeout(expire, remaining);
       }
-      expiryTimer.current = setTimeout(expire, remaining);
       setCases(d.items);
       setStaff(d.staff);
       setAuditor(d.auditor);
@@ -133,12 +134,21 @@ export function ReviewWorkspace() {
       setError(message(e));
     }
   }
+  const casesHeading = useRef<HTMLHeadingElement>(null);
+  const [focusTarget, setFocusTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focusTarget) return;
+    const target = document.getElementById(focusTarget) ?? casesHeading.current;
+    target?.focus();
+  }, [focusTarget]);
   async function act(path: string, body: unknown) {
     setBusy(true);
+    setFocusTarget(null);
     try {
       await api("reviews", path, body);
       setNotice("Review action recorded.");
       await load(matchId);
+      setFocusTarget(selected ? `review-case-${selected.id}` : "review-cases");
     } catch (e) {
       setError(message(e));
     } finally {
@@ -195,19 +205,19 @@ export function ReviewWorkspace() {
             </p>
             <button className="button" disabled={busy}>
               Open review
-              <Icon name="arrow" />
             </button>
           </form>
         )}
       </section>
       <section className="panel">
-        <h2>Cases</h2>
+        <h2 id="review-cases" ref={casesHeading} tabIndex={-1}>Cases</h2>
         {!cases.length && (
           <p className="muted">No visible cases for this match.</p>
         )}
         {cases.map((c) => (
           <button
             className="review-case"
+            id={`review-case-${c.id}`}
             key={c.id}
             onClick={() => void select(c)}
             aria-pressed={selected?.id === c.id}
@@ -301,7 +311,6 @@ export function ReviewWorkspace() {
                   {selected.state === "open"
                     ? "Claim and hold"
                     : "Record ruling"}
-                  <Icon name="arrow" />
                 </button>
               </form>
             )}

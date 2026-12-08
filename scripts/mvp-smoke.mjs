@@ -550,6 +550,7 @@ try {
   await verifyPage
     .getByRole("heading", { name: "Revision 1 / verified", exact: true })
     .waitFor();
+  assert.match(await verifyPage.getByLabel("Match", {exact: true}).locator("option:checked").innerText(), /completed/);
   await audience.goto(`${origin}/tournaments/${event.id}`);
   await audience
     .getByRole("heading", { name: "Final standings", exact: true })

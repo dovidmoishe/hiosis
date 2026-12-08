@@ -1,0 +1,46 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: #1b0f13; font-family: "Geist", sans-serif; color: #fcfbf7; }
+    #s-cv { position: absolute; left: -167px; top: 0; width: 2254px; height: 1080px; }
+    #s-shade { position: absolute; inset: 0; background: linear-gradient(90deg, #1b0f13f2 0%, #1b0f13d9 52%, #1b0f1366 100%); }
+    .s-t { position: absolute; left: 140px; font-weight: 800; letter-spacing: -0.05em; line-height: 1; }
+    .s-t span { display: inline-block; }
+    .s-t .accent { color: #ed8680; }
+    #s-kick { position: absolute; left: 144px; top: 300px; font-size: 40px; font-weight: 600; letter-spacing: 0.02em; color: #ed8680; }
+    #s-name { top: 370px; font-size: 168px; }
+    #s-what { position: absolute; left: 144px; top: 580px; font-size: 64px; font-weight: 500; letter-spacing: -0.03em; color: #e8dcd8; }
+    #s-next { top: 330px; font-size: 120px; line-height: 1.04; }
+    #s-foot { position: absolute; left: 144px; top: 640px; font-size: 44px; font-weight: 500; color: #e8dcd8; letter-spacing: -0.02em; }
+  </style>
+  <div id="root" data-composition-id="studio" data-width="1920" data-height="1080">
+    <div id="s-world"><canvas id="s-cv" width="2254" height="1080"></canvas><div id="s-shade"></div></div>
+    <div id="s-a" class="clip" style="position:absolute;inset:0" data-start="0" data-duration="3.4" data-track-index="2">
+      <p id="s-kick">Built by</p>
+      <h2 id="s-name" class="s-t"><span>Immortalz</span> <span>Gaming</span></h2>
+      <p id="s-what">A web3 game studio</p>
+    </div>
+    <div id="s-b" data-hold class="clip" style="position:absolute;inset:0" data-start="3.4" data-duration="3.6" data-track-index="2">
+      <h2 id="s-next" class="s-t"><span>Riftfall</span> <span>is</span> <span>our</span> <span>first.</span><br /><span class="accent">More</span> <span class="accent">games</span> <span class="accent">are</span> <span class="accent">coming.</span></h2>
+      <p id="s-foot">Made for tournaments, live on Hiosis</p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const F = window.RiftfallFilm, cv = document.getElementById("s-cv");
+      const clock = { t: 0 };
+      tl.fromTo(clock, { t: 0 }, { t: 7, duration: 7, ease: "none", onUpdate: () => F.draw(cv, clock.t, { idle: true }) }, 0);
+      tl.fromTo("#s-cv", { scale: 1.12 }, { scale: 1, duration: 7, ease: "none" }, 0);
+      tl.fromTo("#s-kick", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 0.2);
+      document.querySelectorAll("#s-name span").forEach((w, i) =>
+        tl.fromTo(w, { opacity: 0, yPercent: 60, filter: "blur(12px)" }, { opacity: 1, yPercent: 0, filter: "blur(0px)", duration: 0.35, ease: "expo.out" }, 0.45 + i * 0.16));
+      tl.fromTo("#s-what", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out" }, 1.3);
+      document.querySelectorAll("#s-next span").forEach((w, i) =>
+        tl.fromTo(w, { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, 3.5 + i * 0.1 + (i > 3 ? 0.35 : 0)));
+      tl.fromTo("#s-foot", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 5.0);
+      F.draw(cv, 0, { idle: true });
+      window.__timelines["studio"] = tl;
+    })();
+  </script>
+</template>

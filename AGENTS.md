@@ -21,7 +21,7 @@
 ## Product boundary
 
 - Build an independent tournament platform: create tournaments, pair accepted teams, schedule matches, assign staff, stream their approved screen feeds, and record staff-audited results.
-- Game/title records are configurable metadata. Do not introduce a mandatory named-game dependency, game API/SDK, game-account linking, automatic room creation, imported rank/statistics, or automatic game-result retrieval. Gameplay and observation happen through staff's external tools.
+- Game/title records are configurable metadata. Do not introduce a mandatory named-game dependency, game API/SDK, game-account linking, automatic room creation, imported rank/statistics, or automatic game-result retrieval. Gameplay and observation happen through staff's external tools. For opt-in connected knockout fixtures, accept authenticated game-host finish events, publish a decisive result automatically, and keep the market closed through draw replays.
 - Turnkey authentication/wallets, Immortalz's own application APIs, and the broadcast delivery service remain in scope. Keep stream state separate from match and verified-result state.
 
 ## Build board — applies to all project work

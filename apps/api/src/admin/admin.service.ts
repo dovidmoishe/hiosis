@@ -1,3 +1,4 @@
+import { sessionIsCurrent } from '../auth/session-lifetime';
 import {
   ForbiddenException,
   Injectable,
@@ -22,6 +23,8 @@ import {
   permissionGrants,
   staffAuthChallenges,
   staffPasskeyCounters,
+  teamChatMessages,
+  teamChatReports,
   teams,
   tournaments,
   users,
@@ -35,10 +38,32 @@ const digest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 const platform = { type: 'platform' } as const;
 
-// Turnkey's SEC1 P-256 public keys become standard COSE EC2 keys for WebAuthn.
+// Accept Turnkey's base64url COSE EC2 keys and legacy hexadecimal SEC1 keys.
 export function coseKey(publicKey: string) {
-  if (!/^(?:0[23][0-9a-f]{64}|04[0-9a-f]{128})$/i.test(publicKey))
-    throw new Error('Unsupported staff passkey');
+  if (!/^(?:0[23][0-9a-f]{64}|04[0-9a-f]{128})$/i.test(publicKey)) {
+    if (!/^[A-Za-z0-9_-]{1,256}$/.test(publicKey))
+      throw new Error('Unsupported staff passkey');
+    const map = isoCBOR.decodeFirst<Map<number, unknown>>(
+      Buffer.from(publicKey, 'base64url'),
+    );
+    if (
+      !(map instanceof Map) ||
+      map.get(1) !== 2 ||
+      map.get(3) !== -7 ||
+      map.get(-1) !== 1
+    )
+      throw new Error('Unsupported staff passkey');
+    const x = map.get(-2),
+      y = map.get(-3);
+    if (
+      !(x instanceof Uint8Array) ||
+      x.length !== 32 ||
+      !(y instanceof Uint8Array) ||
+      y.length !== 32
+    )
+      throw new Error('Invalid P-256 coordinates');
+    publicKey = Buffer.concat([Buffer.from([4]), x, y]).toString('hex');
+  }
   const point = ECDH.convertKey(
     Buffer.from(publicKey, 'hex'),
     'prime256v1',
@@ -84,7 +109,7 @@ export class AdminService {
             actor.sessionId ?? '00000000-0000-0000-0000-000000000000',
           ),
           eq(authSessions.userId, actor.userId),
-          gt(authSessions.expiresAt, new Date()),
+          sessionIsCurrent(authSessions.expiresAt),
           isNull(authSessions.revokedAt),
           isNull(users.disabledAt),
           isNull(users.anonymisedAt),
@@ -105,7 +130,7 @@ export class AdminService {
         record.session.staffVerifiedUntil > new Date(),
       ),
       verifiedUntil: record.session.staffVerifiedUntil?.toISOString() ?? null,
-      sessionExpiresAt: record.session.expiresAt.toISOString(),
+      sessionExpiresAt: record.session.expiresAt?.toISOString() ?? null,
     };
   }
 
@@ -313,7 +338,10 @@ export class AdminService {
           set: { counter: newCounter },
         });
       const until = new Date(
-        Math.min(Date.now() + 300_000, session.expiresAt.getTime()),
+        Math.min(
+          Date.now() + 300_000,
+          session.expiresAt?.getTime() ?? Infinity,
+        ),
       );
       const [updated] = await tx
         .update(authSessions)
@@ -322,7 +350,7 @@ export class AdminService {
           and(
             eq(authSessions.id, session.id),
             isNull(authSessions.revokedAt),
-            gt(authSessions.expiresAt, new Date()),
+            sessionIsCurrent(authSessions.expiresAt),
           ),
         )
         .returning({ id: authSessions.id });
@@ -388,6 +416,28 @@ export class AdminService {
     return { items, ...page };
   }
 
+  async chatReports(actor: Principal, page: { limit: number; offset: number }) {
+    await this.requireVerified(actor, 'audit:read');
+    const items = await this.database.db
+      .select({
+        id: teamChatReports.id,
+        team: teams.name,
+        author: users.displayName,
+        body: teamChatMessages.body,
+        createdAt: teamChatReports.createdAt,
+      })
+      .from(teamChatReports)
+      .innerJoin(
+        teamChatMessages,
+        eq(teamChatMessages.id, teamChatReports.messageId),
+      )
+      .innerJoin(teams, eq(teams.id, teamChatMessages.teamId))
+      .innerJoin(users, eq(users.id, teamChatMessages.authorId))
+      .orderBy(desc(teamChatReports.createdAt), desc(teamChatReports.id))
+      .limit(page.limit)
+      .offset(page.offset);
+    return { items };
+  }
   async activity(actor: Principal, page: { limit: number; offset: number }) {
     await this.requireVerified(actor, 'audit:read');
     // Exclude raw before/after payloads, secrets, emails and operational notes.

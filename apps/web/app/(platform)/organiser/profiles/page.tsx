@@ -1,3 +1,10 @@
-import { ProfileReviews } from '@/components/profile-reviews';
-import { PageHeading } from '@/components/shell';
-export default function Reviews() { return <><PageHeading title="Handle reviews."/><div className="account-content"><ProfileReviews/></div></>; }
+import { MemberWorkspace } from "@/components/member-workspace";
+import { ProfileReviews } from "@/components/profile-reviews";
+
+export default function Page() {
+  return (
+    <MemberWorkspace title="Handle reviews." path="/organiser/profiles">
+      <ProfileReviews />
+    </MemberWorkspace>
+  );
+}

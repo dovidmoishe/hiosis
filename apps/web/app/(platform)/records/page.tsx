@@ -1,15 +1,10 @@
-import { PageHeading } from "@/components/shell";
+import { MemberWorkspace } from "@/components/member-workspace";
 import { RecordsWorkspace } from "@/components/records-workspace";
-export default function Records() {
+
+export default function Page() {
   return (
-    <>
-      <PageHeading
-        title="Achievement desk."
-        description="Give verified performance a lasting record."
-      />
-      <div className="account-content">
-        <RecordsWorkspace />
-      </div>
-    </>
+    <MemberWorkspace title="Achievement desk." path="/records">
+      <RecordsWorkspace />
+    </MemberWorkspace>
   );
 }

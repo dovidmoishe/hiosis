@@ -1,21 +1,20 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Room, RoomEvent, Track } from "livekit-client";
 import { competitionRequest as api, message } from "@/lib/competition-client";
 import type { StreamStatus } from "@/lib/public-types";
-import { Icon } from "./icons";
 const presentation: Record<string, { title: string; body: string }> = {
   ready: {
     title: "Getting ready.",
-    body: "The spectator is preparing the approved feed. Check back here for the start.",
+    body: "The broadcast will begin here.",
   },
   live: {
     title: "Live now.",
-    body: "Watch the approved spectator feed. Playback starts muted.",
+    body: "Playback starts muted. Use the player controls for audio and fullscreen.",
   },
   interrupted: {
     title: "Broadcast interrupted.",
-    body: "The spectator is restoring the feed. Match play and result verification are tracked separately.",
+    body: "The broadcaster is reconnecting.",
   },
   ended: {
     title: "Broadcast finished.",
@@ -27,9 +26,13 @@ const presentation: Record<string, { title: string; body: string }> = {
   },
   unavailable: {
     title: "Not live yet.",
-    body: "The feed will be available here when staff go live. Match play and verified results are tracked separately.",
+    body: "This channel opens when the broadcaster goes live.",
   },
 };
+function subscribeFullscreen(update: () => void) {
+  document.addEventListener("fullscreenchange", update);
+  return () => document.removeEventListener("fullscreenchange", update);
+}
 export function BroadcastPlayer({
   matchId,
   initialStatus,
@@ -46,6 +49,19 @@ export function BroadcastPlayer({
     [connected, setConnected] = useState(false),
     [busy, setBusy] = useState(false),
     [health, setHealth] = useState("");
+  const theater = useRef<HTMLElement>(null);
+  const fullscreenState = useSyncExternalStore(
+    subscribeFullscreen,
+    () =>
+      document.fullscreenElement
+        ? "active"
+        : document.fullscreenEnabled
+          ? "available"
+          : "unsupported",
+    () => "unsupported",
+  );
+  const fullscreen = fullscreenState === "active";
+  const canExpand = fullscreenState !== "unsupported";
   const video = useRef<HTMLVideoElement>(null),
     room = useRef<Room | null>(null),
     joined = useRef<string | null>(null),
@@ -185,11 +201,12 @@ export function BroadcastPlayer({
           };
   return (
     <section
-      className="public-player"
+      ref={theater}
+      className="public-player theater-player"
       aria-label="Match broadcast"
       aria-busy={busy}
     >
-      <div className="public-video-surface">
+      <div className="public-video-surface" data-playing={connected}>
         <video
           ref={video}
           className="broadcast-preview"
@@ -202,8 +219,7 @@ export function BroadcastPlayer({
         />
         {!connected && (
           <div className="public-video-placeholder">
-            <Icon name="arena" size={42} />
-            <span className="eyebrow">HIOSIS / SPECTATOR FEED</span>
+            <span className="eyebrow">HIOSIS BROADCAST</span>
             <h2>{copy.title}</h2>
             {status?.state === "live" && (
               <button
@@ -212,7 +228,6 @@ export function BroadcastPlayer({
                 disabled={busy}
               >
                 {busy ? "Joining..." : "Watch live"}
-                <Icon name="arrow" />
               </button>
             )}
           </div>
@@ -222,11 +237,29 @@ export function BroadcastPlayer({
         <p role="status">
           {status?.state === "live" && health ? health : copy.body}
         </p>
-        {connected && (
-          <button className="text-button" onClick={disconnect}>
-            Leave feed
-          </button>
-        )}
+        <div className="watch-controls">
+          {canExpand && (
+            <button
+              type="button"
+              aria-pressed={fullscreen}
+              onClick={async () => {
+                try {
+                  if (fullscreen) await document.exitFullscreen();
+                  else await theater.current?.requestFullscreen();
+                } catch {
+                  setError("Fullscreen is unavailable in this browser.");
+                }
+              }}
+            >
+              {fullscreen ? "Exit fullscreen" : "Fullscreen"}
+            </button>
+          )}
+          {connected && (
+            <button className="text-button" onClick={disconnect}>
+              Leave feed
+            </button>
+          )}
+        </div>
       </div>
       {error && (
         <p role="alert" className="auth-error">

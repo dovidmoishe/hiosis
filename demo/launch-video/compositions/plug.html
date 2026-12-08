@@ -1,0 +1,53 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    @font-face { font-family: "Geist Mono"; src: url("assets/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: #1b0f13; font-family: "Geist", sans-serif; color: #292323; }
+    .g-big { position: absolute; left: 0; right: 0; text-align: center; font-weight: 800; letter-spacing: -0.05em; line-height: 1; }
+    .g-big span { display: inline-block; }
+    #g-title { top: 330px; font-size: 190px; color: #fcfbf7; }
+    #g-title .accent { color: #ed8680; }
+    #g-docs { position: absolute; inset: 0; background: #f0efea; }
+    #g-frame { position: absolute; left: 210px; top: 150px; width: 1500px; height: 860px; border-radius: 22px; overflow: hidden; background: #fff; box-shadow: 0 40px 90px -30px #29232366, 0 0 0 1px #dedbd4; }
+    #g-shot { position: absolute; left: -546px; top: 0; width: 2600px; }
+    #g-mark { position: absolute; left: 150px; top: 1958px; width: 620px; height: 60px; border: 4px solid #c92b3b; border-radius: 12px; }
+    #g-cap { position: absolute; left: 210px; top: 58px; font-size: 46px; font-weight: 700; letter-spacing: -0.035em; }
+    #g-cap em { font-style: normal; color: #655e5c; font-weight: 500; }
+    #g-end { position: absolute; inset: 0; background: #f0efea; }
+    #g-end-t { top: 250px; font-size: 132px; }
+    #g-end-t .accent { color: #c92b3b; }
+    #g-chips { position: absolute; left: 0; right: 0; top: 640px; display: flex; justify-content: center; gap: 26px; }
+    #g-chips b { padding: 22px 40px; border-radius: 999px; background: #35171d; color: #fcfbf7; font-size: 46px; font-weight: 600; letter-spacing: -0.02em; }
+    #g-sub { position: absolute; left: 0; right: 0; top: 820px; text-align: center; font-size: 38px; color: #655e5c; }
+  </style>
+  <div id="root" data-composition-id="plug" data-width="1920" data-height="1080">
+    <h2 id="g-title" class="g-big clip" data-start="0" data-duration="2.1" data-track-index="2"><span>Any</span> <span>game</span><br /><span class="accent">can</span> <span class="accent">plug</span> <span class="accent">in</span></h2>
+    <div id="g-docs" class="clip" data-start="2" data-duration="4.6" data-track-index="1">
+      <p id="g-cap">Partner docs <em>· Send game results</em></p>
+      <div id="g-frame"><div id="g-scroll"><img id="g-shot" src="assets/ui/docs_results.png" alt="" /><i id="g-mark"></i></div></div>
+    </div>
+    <div id="g-end" data-hold class="clip" data-start="6.5" data-duration="3.5" data-track-index="1">
+      <h2 id="g-end-t" class="g-big"><span>Web2</span> <span>or</span> <span>web3.</span><br /><span class="accent">One</span> <span class="accent">API</span> <span class="accent">call.</span></h2>
+      <div id="g-chips"><b>Brackets</b><b>Live streams</b><b>Markets</b><b>Payouts</b></div>
+      <p id="g-sub">Hiosis runs the rest. Money moves on Solana.</p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      document.querySelectorAll("#g-title span").forEach((w, i) =>
+        tl.fromTo(w, { opacity: 0, y: 40, filter: "blur(10px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.22, ease: "expo.out" }, 0.15 + i * 0.12));
+      tl.fromTo("#g-frame", { y: 500, rotate: 2 }, { y: 0, rotate: 0, duration: 0.7, ease: "expo.out" }, 2);
+      tl.fromTo("#g-cap", { opacity: 0, x: -30 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out" }, 2.2);
+      // Scroll from the endpoint down to "200 · published".
+      tl.fromTo("#g-scroll", { y: 0 }, { y: -1560, duration: 2.0, ease: "power2.inOut" }, 2.9);
+      tl.fromTo("#g-mark", { opacity: 0, scale: 1.15 }, { opacity: 1, scale: 1, duration: 0.3, ease: "back.out(2)" }, 5.0);
+      document.querySelectorAll("#g-end-t span").forEach((w, i) =>
+        tl.fromTo(w, { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, 6.6 + i * 0.1 + (i > 2 ? 0.3 : 0)));
+      document.querySelectorAll("#g-chips b").forEach((c, i) =>
+        tl.fromTo(c, { opacity: 0, y: 30, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: "back.out(1.8)" }, 7.9 + i * 0.12));
+      tl.fromTo("#g-sub", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 8.6);
+      window.__timelines["plug"] = tl;
+    })();
+  </script>
+</template>

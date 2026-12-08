@@ -1,3 +1,4 @@
+import { sessionIsCurrent } from '../auth/session-lifetime';
 import {
   BadRequestException,
   ConflictException,
@@ -174,7 +175,7 @@ export class StaffService {
     actor: Principal,
   ) {
     const result = await tx.execute(
-      sql`select s.id from auth_sessions s join users u on u.id=s.user_id join auth_identities i on i.id=s.identity_id where s.id=${actor.sessionId} and s.user_id=${actor.userId} and s.revoked_at is null and s.expires_at>clock_timestamp() and s.staff_verified_until>clock_timestamp() and u.disabled_at is null and u.anonymised_at is null and i.revoked_at is null and exists (select 1 from permission_grants p where p.user_id=u.id and p.platform_scope and p.capability='admin:access' and p.revoked_at is null) and exists (select 1 from permission_grants p where p.user_id=u.id and p.platform_scope and p.capability='staff:manage' and p.revoked_at is null)`,
+      sql`select s.id from auth_sessions s join users u on u.id=s.user_id join auth_identities i on i.id=s.identity_id where s.id=${actor.sessionId} and s.user_id=${actor.userId} and s.revoked_at is null and ${sessionIsCurrent(sql`s.expires_at`)} and s.staff_verified_until>clock_timestamp() and u.disabled_at is null and u.anonymised_at is null and i.revoked_at is null and exists (select 1 from permission_grants p where p.user_id=u.id and p.platform_scope and p.capability='admin:access' and p.revoked_at is null) and exists (select 1 from permission_grants p where p.user_id=u.id and p.platform_scope and p.capability='staff:manage' and p.revoked_at is null)`,
     );
     if (!result.rows.length)
       throw new ForbiddenException(
