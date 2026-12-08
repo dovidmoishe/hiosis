@@ -201,13 +201,17 @@ export class NotificationsService {
         .set({
           state: 'pending',
           lastErrorCode: null,
-          nextAttemptAt: new Date(),
+          nextAttemptAt: sql`clock_timestamp()`,
         })
         .where(eq(s.notificationDeliveries.id, delivery.id));
       return { queued: true };
     });
   }
   async reconcile() {
+    await this.scan();
+    await this.deliver();
+  }
+  private async scan() {
     if (this.email.configured())
       await this.database.db.execute(
         sql`update notification_deliveries set state='pending',last_error_code=null,next_attempt_at=clock_timestamp() where state='failed' and attempts=0 and last_error_code='MAIL_NOT_CONFIGURED'`,
@@ -217,7 +221,7 @@ export class NotificationsService {
         sql`select pg_advisory_xact_lock(hashtext('notification-reconcile'))`,
       );
       await tx.execute(
-        sql`insert into notification_deliveries(notification_id,channel) select n.id,'email' from notifications n where not exists(select 1 from notification_deliveries d where d.notification_id=n.id and d.channel='email') order by n.created_at,n.id limit 200 on conflict do nothing`,
+        sql`insert into notification_deliveries(notification_id,channel) select n.id,'email' from notifications n where n.created_at>clock_timestamp()-interval '23 hours' and (n.essential or coalesce((select p.enabled from notification_preferences p where p.user_id=n.user_id and p.channel='email' and p.type in ('*',n.type) order by p.type='*' limit 1),false)) and not exists(select 1 from notification_deliveries d where d.notification_id=n.id and d.channel='email') order by n.created_at,n.id limit 200 on conflict do nothing`,
       );
       // Reminders are deduplicated by match and its scheduled time. Schedule changes create a new reminder.
       await tx.execute(
@@ -230,6 +234,8 @@ export class NotificationsService {
         sql`insert into notifications(user_id,game_id,tournament_id,type,payload,essential,dedupe_key) select distinct people.user_id,t.game_id,m.tournament_id,'match.reminder',jsonb_build_object('matchId',m.id,'startsAt',m.scheduled_at),true,'reminder:'||m.id||':'||m.scheduled_at from matches m join tournaments t on t.id=m.tournament_id join lateral (select rp.user_id from match_participants mp join match_lineups ml on ml.participant_id=mp.id join roster_players rp on rp.id=ml.roster_player_id where mp.match_id=m.id union select ms.user_id from match_staff ms where ms.match_id=m.id and ms.revoked_at is null) people on true where m.state in ('scheduled','awaiting_attendance') and m.scheduled_at>clock_timestamp() and m.scheduled_at<=clock_timestamp()+interval '1 hour' and t.state not in ('cancelled','archived','completed') on conflict do nothing`,
       );
     });
+  }
+  private async deliver() {
     const claim = await this.database.db.transaction(async (tx) => {
       await tx.execute(
         sql`update notification_deliveries set state='failed',last_error_code='LEASE_EXHAUSTED' where state='running' and attempts>=6 and next_attempt_at<=clock_timestamp()`,
@@ -261,7 +267,8 @@ export class NotificationsService {
       .select()
       .from(s.users)
       .where(eq(s.users.id, n.userId));
-    const disabled = await this.database.db
+    // Non-essential email is opt-in; a type-specific preference wins over '*'.
+    const preferences = await this.database.db
       .select()
       .from(s.notificationPreferences)
       .where(
@@ -269,9 +276,12 @@ export class NotificationsService {
           eq(s.notificationPreferences.userId, n.userId),
           eq(s.notificationPreferences.channel, 'email'),
           sql`${s.notificationPreferences.type} in ('*',${n.type})`,
-          eq(s.notificationPreferences.enabled, false),
         ),
       );
+    const optedIn = (
+      preferences.find((p) => p.type === n.type) ??
+      preferences.find((p) => p.type === '*')
+    )?.enabled;
     const finish = async (
       state: typeof s.notificationDeliveries.$inferInsert.state,
       values: Partial<typeof s.notificationDeliveries.$inferInsert> = {},
@@ -292,7 +302,7 @@ export class NotificationsService {
       !user.emailVerifiedAt ||
       user.disabledAt ||
       user.anonymisedAt ||
-      (!n.essential && disabled.length)
+      (!n.essential && !optedIn)
     ) {
       await finish('cancelled', { lastErrorCode: 'RECIPIENT_OR_PREFERENCE' });
       return;

@@ -1520,6 +1520,32 @@ export const resultScores = pgTable(
   ],
 );
 
+// Connected fixtures accept signed finish events from a game host. Only the
+// derived signing key (SHA-256 of the issued secret) is stored, never the secret.
+export const gameResultSources = pgTable(
+  'game_result_sources',
+  {
+    matchId: uuid('match_id').primaryKey(),
+    tournamentId: uuid('tournament_id').notNull(),
+    publisherId: uuid('publisher_id')
+      .notNull()
+      .references(() => users.id),
+    signingKey: text('signing_key').notNull(),
+    connected: boolean('connected').notNull().default(true),
+    createdAt: created(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.matchId, t.tournamentId],
+      foreignColumns: [matches.id, matches.tournamentId],
+    }),
+    check(
+      'game_source_signing_key_ck',
+      sql`${t.signingKey} ~ '^[0-9a-f]{64}$'`,
+    ),
+  ],
+);
+
 export const mediaObjects = pgTable('media_objects', {
   id: id(),
   storageKey: text('storage_key').notNull().unique(),
@@ -1857,6 +1883,7 @@ export const notifications = pgTable(
   (t) => [
     unique('notification_recipient_dedupe_uq').on(t.userId, t.dedupeKey),
     index('notification_inbox_idx').on(t.userId, t.createdAt),
+    index('notification_created_idx').on(t.createdAt),
   ],
 );
 

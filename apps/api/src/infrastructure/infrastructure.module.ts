@@ -5,9 +5,10 @@ import { StorageService } from './storage.service';
 import { MediaController } from './media.controller';
 import { PrincipalGuard } from '../common/principal';
 import { OperationsController } from './operations.controller';
+import { AccessModule } from '../access/access.service';
 
 @Module({
-  imports: [DatabaseModule],
+  imports: [DatabaseModule, AccessModule],
   controllers: [MediaController, OperationsController],
   providers: [WorkService, StorageService, PrincipalGuard],
   exports: [WorkService, StorageService],

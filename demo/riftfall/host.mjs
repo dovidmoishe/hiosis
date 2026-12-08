@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import engine from '../../apps/web/public/riftfall/engine.js';
@@ -55,6 +55,15 @@ async function save() {
   });
   await rename(store + '.tmp', store);
 }
+// Hiosis stores SHA-256(secret) and verifies HMAC-SHA256 over "timestamp.body".
+const key = createHash('sha256').update(secret).digest();
+const sign = (timestamp, body) =>
+  createHmac('sha256', key).update(timestamp + '.' + body).digest('hex');
+// Riftfall's own rule (remaining lives) stays here; Hiosis only sees the winner.
+function finishReport(b) {
+  const { stocks, outcome } = finishEvent(b);
+  return { outcome, scores: stocks, detail: { remainingLives: stocks } };
+}
 async function publish() {
   if (
     !event ||
@@ -66,12 +75,18 @@ async function publish() {
   sending = true;
   try {
     await save();
+    const body = JSON.stringify(event);
+    const timestamp = String(Math.floor(Date.now() / 1000));
     const r = await fetch(new URL('game-events/finish', endpoint), {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
-      headers: { 'Content-Type': 'application/json', 'x-game-key': secret },
-      body: JSON.stringify(event),
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Game-Timestamp': timestamp,
+        'X-Game-Signature': sign(timestamp, body),
+      },
+      body,
     });
     if (!r.ok) throw Error('Hiosis returned ' + r.status);
     const reply = await r.json();
@@ -106,7 +121,7 @@ setInterval(() => {
     carry--;
   }
   if (bout.phase === 'finished' && !event) {
-    event = { eventId: randomUUID(), teams, ...finishEvent(bout) };
+    event = { eventId: randomUUID(), teams, ...finishReport(bout) };
     delivery = 'Sending result';
     void publish();
   }

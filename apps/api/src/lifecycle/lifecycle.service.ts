@@ -16,6 +16,7 @@ import {
 } from '../eligibility/eligibility.service';
 import { STAFF_LOCK } from '../admin/staff.service';
 import type { Principal } from '../common/principal';
+import { isolated } from '../infrastructure/work.service';
 @Injectable()
 export class LifecycleService {
   constructor(
@@ -236,117 +237,120 @@ export class LifecycleService {
         ),
       );
     for (const game of games)
-      await this.database.db.transaction(async (tx) => {
-        await tx.execute(STAFF_LOCK);
-        await this.eligibility.lockGame(tx, game.id);
-        const inactiveDays = Number(game.policy.inactiveDays ?? 60),
-          warningDays = Number(game.policy.warningDays ?? 14);
-        if (
-          !Number.isInteger(inactiveDays) ||
-          inactiveDays < 1 ||
-          !Number.isInteger(warningDays) ||
-          warningDays < 1
+      await isolated(`registry.sweep:${game.id}`, () => this.sweepGame(game));
+  }
+  private async sweepGame(game: typeof s.games.$inferSelect) {
+    await this.database.db.transaction(async (tx) => {
+      await tx.execute(STAFF_LOCK);
+      await this.eligibility.lockGame(tx, game.id);
+      const inactiveDays = Number(game.policy.inactiveDays ?? 60),
+        warningDays = Number(game.policy.warningDays ?? 14);
+      if (
+        !Number.isInteger(inactiveDays) ||
+        inactiveDays < 1 ||
+        !Number.isInteger(warningDays) ||
+        warningDays < 1
+      )
+        throw new Error('Invalid inactivity policy');
+      const teams = await tx
+        .select()
+        .from(s.teams)
+        .where(
+          and(
+            eq(s.teams.gameId, game.id),
+            sql`${s.teams.state} in ('active','at_risk')`,
+          ),
         )
-          throw new Error('Invalid inactivity policy');
-        const teams = await tx
+        .for('update');
+      for (const team of teams) {
+        const [activity] = await tx
+          .select({ at: s.teamActivity.occurredAt })
+          .from(s.teamActivity)
+          .where(eq(s.teamActivity.teamId, team.id))
+          .orderBy(desc(s.teamActivity.occurredAt))
+          .limit(1);
+        const last = activity?.at ?? team.createdAt;
+        const [open] = await tx
           .select()
-          .from(s.teams)
+          .from(s.inactivityCases)
           .where(
             and(
-              eq(s.teams.gameId, game.id),
-              sql`${s.teams.state} in ('active','at_risk')`,
+              eq(s.inactivityCases.teamId, team.id),
+              isNull(s.inactivityCases.resolvedAt),
             ),
-          )
-          .for('update');
-        for (const team of teams) {
-          const [activity] = await tx
-            .select({ at: s.teamActivity.occurredAt })
-            .from(s.teamActivity)
-            .where(eq(s.teamActivity.teamId, team.id))
-            .orderBy(desc(s.teamActivity.occurredAt))
-            .limit(1);
-          const last = activity?.at ?? team.createdAt;
-          const [open] = await tx
-            .select()
-            .from(s.inactivityCases)
-            .where(
-              and(
-                eq(s.inactivityCases.teamId, team.id),
-                isNull(s.inactivityCases.resolvedAt),
-              ),
-            );
-          const protectedEntry =
-            (
-              await tx.execute(
-                sql`select 1 from entries e join tournaments t on t.id=e.tournament_id where e.team_id=${team.id} and e.released_at is null and t.state not in ('completed','archived','cancelled') limit 1`,
-              )
-            ).rows.length > 0;
-          if (protectedEntry || (open && last > open.warnedAt)) {
-            if (open) {
-              await tx
-                .update(s.inactivityCases)
-                .set({
-                  state: protectedEntry ? 'protected' : 'restored',
-                  resolvedAt: new Date(),
-                  reason: protectedEntry
-                    ? 'Accepted or live competition protects this registry slot'
-                    : 'Participation resumed before release',
-                })
-                .where(eq(s.inactivityCases.id, open.id));
-              await tx
-                .update(s.teams)
-                .set({ state: 'active', version: team.version + 1 })
-                .where(eq(s.teams.id, team.id));
-            }
-            continue;
-          }
-          if (Date.now() - +last < inactiveDays * 86400000) continue;
-          if (!open) {
-            const [warning] = await tx
-              .insert(s.inactivityCases)
-              .values({
-                teamId: team.id,
-                policySnapshot: {
-                  inactiveDays,
-                  warningDays,
-                  lastActivity: last.toISOString(),
-                },
-                responseDeadline: new Date(Date.now() + warningDays * 86400000),
-                reason:
-                  'No recorded participation or roster response within the title inactivity threshold',
-              })
-              .returning();
-            await tx
-              .update(s.teams)
-              .set({ state: 'at_risk', version: team.version + 1 })
-              .where(eq(s.teams.id, team.id));
-            await this.audit(tx, team.id, 'warned', warning.reason);
-            await this.notify(tx, team, 'team.inactivity_warning', warning.id);
-          } else if (open.responseDeadline <= new Date()) {
-            const reason =
-              'Inactivity warning expired without response or protected competition obligations';
-            await tx
-              .update(s.registryAllocations)
-              .set({ releasedAt: new Date(), releaseReason: reason })
-              .where(
-                and(
-                  eq(s.registryAllocations.teamId, team.id),
-                  isNull(s.registryAllocations.releasedAt),
-                ),
-              );
-            await tx
-              .update(s.teams)
-              .set({ state: 'inactive', version: team.version + 1 })
-              .where(eq(s.teams.id, team.id));
+          );
+        const protectedEntry =
+          (
+            await tx.execute(
+              sql`select 1 from entries e join tournaments t on t.id=e.tournament_id where e.team_id=${team.id} and e.released_at is null and t.state not in ('completed','archived','cancelled') limit 1`,
+            )
+          ).rows.length > 0;
+        if (protectedEntry || (open && last > open.warnedAt)) {
+          if (open) {
             await tx
               .update(s.inactivityCases)
-              .set({ state: 'released', resolvedAt: new Date(), reason })
+              .set({
+                state: protectedEntry ? 'protected' : 'restored',
+                resolvedAt: new Date(),
+                reason: protectedEntry
+                  ? 'Accepted or live competition protects this registry slot'
+                  : 'Participation resumed before release',
+              })
               .where(eq(s.inactivityCases.id, open.id));
-            await this.audit(tx, team.id, 'released', reason);
-            await this.notify(tx, team, 'team.inactive', open.id);
+            await tx
+              .update(s.teams)
+              .set({ state: 'active', version: team.version + 1 })
+              .where(eq(s.teams.id, team.id));
           }
+          continue;
         }
-      });
+        if (Date.now() - +last < inactiveDays * 86400000) continue;
+        if (!open) {
+          const [warning] = await tx
+            .insert(s.inactivityCases)
+            .values({
+              teamId: team.id,
+              policySnapshot: {
+                inactiveDays,
+                warningDays,
+                lastActivity: last.toISOString(),
+              },
+              responseDeadline: new Date(Date.now() + warningDays * 86400000),
+              reason:
+                'No recorded participation or roster response within the title inactivity threshold',
+            })
+            .returning();
+          await tx
+            .update(s.teams)
+            .set({ state: 'at_risk', version: team.version + 1 })
+            .where(eq(s.teams.id, team.id));
+          await this.audit(tx, team.id, 'warned', warning.reason);
+          await this.notify(tx, team, 'team.inactivity_warning', warning.id);
+        } else if (open.responseDeadline <= new Date()) {
+          const reason =
+            'Inactivity warning expired without response or protected competition obligations';
+          await tx
+            .update(s.registryAllocations)
+            .set({ releasedAt: new Date(), releaseReason: reason })
+            .where(
+              and(
+                eq(s.registryAllocations.teamId, team.id),
+                isNull(s.registryAllocations.releasedAt),
+              ),
+            );
+          await tx
+            .update(s.teams)
+            .set({ state: 'inactive', version: team.version + 1 })
+            .where(eq(s.teams.id, team.id));
+          await tx
+            .update(s.inactivityCases)
+            .set({ state: 'released', resolvedAt: new Date(), reason })
+            .where(eq(s.inactivityCases.id, open.id));
+          await this.audit(tx, team.id, 'released', reason);
+          await this.notify(tx, team, 'team.inactive', open.id);
+        }
+      }
+    });
   }
   async history(teamId: string) {
     const [team] = await this.database.db

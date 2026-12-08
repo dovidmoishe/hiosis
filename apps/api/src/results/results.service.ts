@@ -18,7 +18,7 @@ import {
 } from '../eligibility/eligibility.service';
 import type { Principal } from '../common/principal';
 import { validateScores, units, decimal, type ScoreInput } from './scoring';
-import { gameSource } from './game-source';
+import { copyGameSource, gameSource } from './game-source';
 import type { GameFinish } from './game-events';
 type StandingStat = {
   entry: typeof s.entries.$inferSelect;
@@ -30,6 +30,8 @@ type StandingStat = {
   rank: number;
   state: typeof s.progressionEvents.$inferSelect.state;
 };
+// A game host publishes as the system; userId is the fixture's publisher of record.
+type Actor = Principal & { system?: boolean };
 @Injectable()
 export class ResultsService {
   constructor(
@@ -82,7 +84,7 @@ export class ResultsService {
   }
   private async audit(
     tx: Tx,
-    a: Principal,
+    a: Actor,
     eventId: string,
     id: string,
     action: string,
@@ -90,15 +92,15 @@ export class ResultsService {
     data: Record<string, unknown> = {},
   ) {
     await tx.insert(s.auditEvents).values({
-      actorId: a.userId,
-      actorKind: 'user',
+      actorId: a.system ? null : a.userId,
+      actorKind: a.system ? 'system' : 'user',
       tournamentId: eventId,
       resourceType: 'result',
       resourceId: id,
       action: `result.${action}`,
       reason: this.reason(reason),
       requestId: randomUUID(),
-      after: data,
+      after: a.system ? { ...data, source: 'game_host' } : data,
     });
   }
   private async notices(
@@ -215,10 +217,6 @@ export class ResultsService {
       await tx.execute(STAFF_LOCK);
       const c = await this.context(tx, i.matchId);
       await this.governance.matchPermission(a, i.matchId, 'audit', tx);
-      if (gameSource(i.matchId))
-        throw new ConflictException(
-          'This fixture receives its result from the game',
-        );
       if (
         c.match.version !== i.version ||
         c.stage.state === 'paused' ||
@@ -246,6 +244,11 @@ export class ResultsService {
           (c.rule.format === 'placement_heats' &&
             c.rule.rules.byes === true &&
             slots.length === 1));
+      // Connected fixtures take played results from the game; staff settle byes and no-shows.
+      if (c.match.endedAt && (await gameSource(tx, i.matchId)))
+        throw new ConflictException(
+          'This fixture receives its result from the game',
+        );
       if (!bye && !c.match.endedAt && c.match.state !== 'under_review')
         throw new ConflictException(
           'Finish actual play or record a reviewed no-show before entering scores',
@@ -419,7 +422,7 @@ export class ResultsService {
   }
   private async afterPublication(
     tx: Tx,
-    a: Principal,
+    a: Actor,
     eventId: string,
     match: typeof s.matches.$inferSelect,
     resultId: string,
@@ -450,18 +453,12 @@ export class ResultsService {
     await this.notices(tx, eventId, 'result.verified', resultId, match.id);
   }
 
-  async gameFinish(id: string, event: GameFinish, actorId: string) {
-    const [first, second] = event.stocks;
-    if (first > 0 && second > 0)
-      throw new BadRequestException(
-        'A final ring-out requires an eliminated fighter',
-      );
-    const outcome =
-      first === second ? 'draw' : first > second ? 'first' : 'second';
-    if (outcome !== event.outcome)
-      throw new BadRequestException('Outcome and remaining stocks disagree');
+  async gameFinish(id: string, event: GameFinish, publisherId: string) {
+    const { outcome, scores: reported = null, detail = null } = event;
+    if (detail && JSON.stringify(detail).length > 4000)
+      throw new BadRequestException('Keep game detail under 4000 characters');
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([event.teams, event.stocks, outcome]))
+      .update(JSON.stringify([event.teams, reported, detail, outcome]))
       .digest('hex');
     return this.database.db.transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
@@ -531,7 +528,7 @@ export class ResultsService {
             .from(s.disputes)
             .where(
               and(
-                eq(s.disputes.tournamentId, c.event.id),
+                inArray(s.disputes.matchId, await this.feeders(tx, id)),
                 inArray(s.disputes.state, [
                   'open',
                   'under_review',
@@ -542,7 +539,9 @@ export class ResultsService {
             .limit(1)
         ).length
       )
-        throw new ConflictException('Fixture is under dispute');
+        throw new ConflictException(
+          'A review affects this fixture; retry after it resolves',
+        );
       let resultId: string | null = null;
       if (outcome !== 'draw') {
         const now = new Date();
@@ -554,8 +553,8 @@ export class ResultsService {
             ruleVersionId: c.rule.id,
             revision: 1,
             state: 'verified',
-            enteredBy: actorId,
-            verifiedBy: actorId,
+            enteredBy: publisherId,
+            verifiedBy: publisherId,
             verifiedAt: now,
             observationBasis: 'game_event',
             reason: 'Authenticated game finish',
@@ -570,7 +569,7 @@ export class ResultsService {
               participantId: slot.id,
               placement: won ? 1 : 2,
               outcome: won ? 'win' : 'loss',
-              score: String(event.stocks[i]),
+              score: reported?.[i].toFixed(6),
             };
           }),
           c.rule.format,
@@ -581,7 +580,7 @@ export class ResultsService {
             ...score,
             resultRevisionId: revision.id,
             matchId: id,
-            metrics: {},
+            metrics: detail ? { detail } : {},
           })),
         );
         const [match] = await tx
@@ -595,7 +594,7 @@ export class ResultsService {
           .returning();
         await this.afterPublication(
           tx,
-          { userId: actorId, capabilities: new Set() },
+          { userId: publisherId, capabilities: new Set(), system: true },
           c.event.id,
           match,
           revision.id,
@@ -616,11 +615,20 @@ export class ResultsService {
           fingerprint,
           outcome,
           teams: event.teams,
-          stocks: event.stocks,
+          scores: reported,
+          detail,
+          publisherId,
         },
       });
       return { status, resultId };
     });
+  }
+  // The fixture and every match that feeds it a participant, transitively.
+  private async feeders(tx: Tx, id: string) {
+    const { rows } = await tx.execute<{ id: string }>(
+      sql`with recursive f(id) as (select ${id}::uuid union select d.source_match_id from draw_slots d join f on d.match_id=f.id where d.source_match_id is not null) select id from f`,
+    );
+    return rows.map((r) => r.id);
   }
   async validateRevision(tx: Tx, r: typeof s.resultRevisions.$inferSelect) {
     const [rule] = await tx
@@ -670,7 +678,7 @@ export class ResultsService {
     }
   }
   // Called only inside a locked result/correction transaction. No draft is a source.
-  async rebuild(tx: Tx, a: Principal, eventId: string) {
+  async rebuild(tx: Tx, a: Actor, eventId: string) {
     const [event] = await tx
       .select()
       .from(s.tournaments)
@@ -1254,6 +1262,7 @@ export class ResultsService {
         })
         .returning();
       map.set(original.id, replacement.id);
+      await copyGameSource(tx, original.id, replacement.id);
       const slots = await tx
         .select()
         .from(s.drawSlots)

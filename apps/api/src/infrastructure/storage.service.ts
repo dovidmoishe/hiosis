@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type { OnModuleInit } from '@nestjs/common';
 import {
@@ -22,6 +23,7 @@ import { appConfig } from '../../lib/config';
 import { DatabaseService } from '../../lib/db/database.service';
 import { mediaObjects } from '../../lib/db/schema';
 import { requireCapability } from '../common/principal';
+import { AccessService } from '../access/access.service';
 import type { Principal } from '../common/principal';
 
 @Injectable()
@@ -35,7 +37,40 @@ export class StorageService implements OnModuleInit {
           forcePathStyle: Boolean(this.config.storageEndpoint),
         })
       : undefined;
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    @Optional() private readonly access?: AccessService,
+  ) {}
+
+  // Evidence attached to a result is readable by staff assigned to that match or its organisers.
+  private async staffMayRead(actor: Principal, id: string) {
+    if (!this.access) return false;
+    try {
+      await this.access.session(actor, true);
+    } catch {
+      return false;
+    }
+    const rows = (
+      await this.database.db.execute<{
+        tournamentId: string;
+        assigned: boolean;
+      }>(
+        sql`select distinct rr.tournament_id as "tournamentId",exists(select 1 from match_staff ms where ms.match_id=rr.match_id and ms.user_id=${actor.userId} and ms.revoked_at is null and ms.capability in ('host','audit','verify','resolve_dispute')) as assigned from audit_materials am join result_revisions rr on rr.id=am.result_revision_id where am.media_object_id=${id}`,
+      )
+    ).rows;
+    if (rows.some((r) => r.assigned)) return true;
+    for (const r of rows)
+      try {
+        await this.access.resource(actor, 'tournament:manage', {
+          type: 'tournament',
+          id: r.tournamentId,
+        });
+        return true;
+      } catch {
+        continue;
+      }
+    return false;
+  }
 
   async onModuleInit(): Promise<void> {
     if (!this.s3) return;
@@ -139,8 +174,10 @@ export class StorageService implements OnModuleInit {
       (record.expiresAt && record.expiresAt <= new Date())
     )
       throw new NotFoundException();
-    // Cross-owner/tournament evidence grants are supplied by later scoped feature policies.
-    if (record.uploadedBy !== actor.userId)
+    if (
+      record.uploadedBy !== actor.userId &&
+      !(await this.staffMayRead(actor, record.id))
+    )
       throw new ForbiddenException('Access denied');
     if (!/^[0-9a-f-]{36}$/.test(record.storageKey))
       throw new NotFoundException();
@@ -170,12 +207,21 @@ export class StorageService implements OnModuleInit {
     }
     return { bytes, contentType: record.contentType };
   }
-  async purgeExpiredAudit(): Promise<number> {
+  async purgeExpiredAudit(budgetMs = 60_000): Promise<number> {
+    const deadline = Date.now() + budgetMs;
+    let total = 0;
+    for (;;) {
+      const purged = await this.purgeBatch();
+      total += purged;
+      if (purged < 25 || Date.now() >= deadline) return total;
+    }
+  }
+  private async purgeBatch(): Promise<number> {
     return this.database.db.transaction(async (tx) => {
       await tx.execute(STAFF_LOCK);
       const candidates = (
         await tx.execute<{ id: string; storageKey: string }>(
-          sql`select mo.id,mo.storage_key as "storageKey" from media_objects mo where mo.retention_class='staff_audit' and mo.deleted_at is null and not exists(select 1 from audit_materials am join result_revisions rr on rr.id=am.result_revision_id join tournaments t on t.id=rr.tournament_id where am.media_object_id=mo.id and (t.closed_at is null or t.closed_at>clock_timestamp()-interval '30 days' or exists(select 1 from disputes d where d.tournament_id=t.id and d.state in ('open','under_review','escalated')))) and ((exists(select 1 from audit_materials am where am.media_object_id=mo.id)) or mo.created_at<clock_timestamp()-interval '30 days') order by mo.id for update of mo skip locked limit 5`,
+          sql`select mo.id,mo.storage_key as "storageKey" from media_objects mo where mo.retention_class='staff_audit' and mo.deleted_at is null and not exists(select 1 from audit_materials am join result_revisions rr on rr.id=am.result_revision_id join tournaments t on t.id=rr.tournament_id where am.media_object_id=mo.id and (t.closed_at is null or t.closed_at>clock_timestamp()-interval '30 days' or exists(select 1 from disputes d where d.tournament_id=t.id and d.state in ('open','under_review','escalated')))) and ((exists(select 1 from audit_materials am where am.media_object_id=mo.id)) or mo.created_at<clock_timestamp()-interval '30 days') order by mo.id for update of mo skip locked limit 25`,
         )
       ).rows;
       for (const item of candidates) {

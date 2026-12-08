@@ -814,6 +814,8 @@ export class ReviewsService {
           and(
             eq(s.achievements.tournamentId, event.id),
             sql`${s.achievements.revokedAt} is null`,
+            // Same basis the impact preview lists: awards resting on the corrected result.
+            sql`${s.achievements.basisSnapshotId} in (select snapshot_id from standing_sources where result_revision_id=${c.resultRevisionId})`,
           ),
         );
       await tx

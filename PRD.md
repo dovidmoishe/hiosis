@@ -496,7 +496,7 @@ Competition pages must expose the public schedule and entry points to individual
 
 ## 18. Result publication, staff audit and verification
 
-For connected fixtures, the authenticated game event is the authoritative result. Hiosis checks the two fixture slots, active match, published rules and consistency of the scores and outcome. Retries return the original acknowledgement. Conflicting submissions cannot replace a published result. Riftfall computes ring-outs on its local game server and accepts player controls from the browser. Each fighter starts with two lives (stocks). A terminal event reports both remaining stock counts, with at least one fighter at zero. Two zeroes require a replay. The staff workflow below applies to other fixtures.
+For connected fixtures, the authenticated game event is the authoritative result. Hiosis checks the two fixture slots, active match, published rules and consistency of the scores and outcome. Retries return the original acknowledgement. Conflicting submissions cannot replace a published result. The signed event reports a winner slot or a draw, with optional numeric scores and game-defined detail; game rules stay on the game host. A draw requires a replay. The Riftfall demo host computes ring-outs on its local game server, accepts player controls from the browser and reports remaining lives as scores. The staff workflow below applies to other fixtures.
 
 ### 18.1 Authoritative result workflow
 

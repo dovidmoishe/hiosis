@@ -7,7 +7,7 @@ import { CompetitionsService } from '../competitions/competitions.service';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../app.module';
 import { EligibilityService } from '../eligibility/eligibility.service';
-import { WorkService } from './work.service';
+import { WorkService, isolated } from './work.service';
 
 async function main(): Promise<void> {
   const app = await NestFactory.createApplicationContext(AppModule);
@@ -31,37 +31,53 @@ async function main(): Promise<void> {
   try {
     while (!stopping) {
       if (Date.now() - lastExpiry > 30000) {
-        await competitions.expireOffers();
-        await competitions.closeDueRegistration();
-        await broadcast.reconcile();
+        await isolated('offers.expire', () => competitions.expireOffers());
+        await isolated('registration.close', () =>
+          competitions.closeDueRegistration(),
+        );
+        await isolated('broadcast.reconcile', () => broadcast.reconcile());
         lastExpiry = Date.now();
       }
       if (Date.now() - lastLifecycle > 3600000) {
         const bucket = Math.floor(Date.now() / 3600000);
-        await database.db.transaction(async (tx) => {
-          await work.enqueue(
-            tx,
-            'registry.sweep',
-            `registry.sweep:${bucket}`,
-            {},
-          );
-          await work.enqueue(tx, 'media.purge', `media.purge:${bucket}`, {});
-        });
-        lastLifecycle = Date.now();
+        if (
+          await isolated('lifecycle.enqueue', () =>
+            database.db.transaction(async (tx) => {
+              await work.enqueue(
+                tx,
+                'registry.sweep',
+                `registry.sweep:${bucket}`,
+                {},
+              );
+              await work.enqueue(
+                tx,
+                'media.purge',
+                `media.purge:${bucket}`,
+                {},
+              );
+            }),
+          )
+        )
+          lastLifecycle = Date.now();
       }
-      const ran = await work.runOne(`worker_${process.pid}`, {
-        // Production delivery handlers are registered by their owning feature modules.
-        'eligibility.recheck': (payload) =>
-          eligibility.processFactsChange(payload),
-        'broadcast.stop': (payload) => broadcast.stopJob(payload),
-        'registry.sweep': () => lifecycle.sweep(),
-        'media.purge': async () => {
-          await storage.purgeExpiredAudit();
-        },
-        'system.noop': () => Promise.resolve(),
+      let ran = false;
+      await isolated('work.run', async () => {
+        ran = await work.runOne(`worker_${process.pid}`, {
+          // Production delivery handlers are registered by their owning feature modules.
+          'eligibility.recheck': (payload) =>
+            eligibility.processFactsChange(payload),
+          'broadcast.stop': (payload) => broadcast.stopJob(payload),
+          'registry.sweep': () => lifecycle.sweep(),
+          'media.purge': async () => {
+            await storage.purgeExpiredAudit();
+          },
+          'system.noop': () => Promise.resolve(),
+        });
       });
       if (!ran) {
-        await notifications.reconcile();
+        await isolated('notifications.reconcile', () =>
+          notifications.reconcile(),
+        );
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
     }

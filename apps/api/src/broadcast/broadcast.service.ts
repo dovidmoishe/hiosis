@@ -181,22 +181,23 @@ export class BroadcastService {
       };
     });
   }
+  // Provider calls run outside the staff lock; a stop sweep follows any finish.
   async credentials(a: Principal, id: string) {
-    return this.database.db.transaction(async (tx) => {
-      await tx.execute(STAFF_LOCK);
-      const [session] = await tx
-        .select()
-        .from(s.streamSessions)
-        .where(and(eq(s.streamSessions.id, id), active));
-      if (!session)
-        throw new ConflictException('Publishing session is no longer active');
-      await this.authority(a, session, tx);
-      await this.provider.prepare(session.providerSessionId!);
-      return {
-        ...(await this.provider.token(session.providerSessionId!, true)),
-        sessionId: id,
-      };
-    });
+    const current = () =>
+      this.database.db.transaction(async (tx) => {
+        await tx.execute(STAFF_LOCK);
+        const [session] = await tx
+          .select()
+          .from(s.streamSessions)
+          .where(and(eq(s.streamSessions.id, id), active));
+        if (!session)
+          throw new ConflictException('Publishing session is no longer active');
+        await this.authority(a, session, tx);
+        return session.providerSessionId!;
+      });
+    await this.provider.prepare(await current());
+    const room = await current();
+    return { ...(await this.provider.token(room, true)), sessionId: id };
   }
   async status(matchId: string) {
     return this.database.db.transaction(async (tx) => {
@@ -262,7 +263,6 @@ export class BroadcastService {
   }
   async playback(matchId: string) {
     return this.database.db.transaction(async (tx) => {
-      await tx.execute(STAFF_LOCK);
       await this.visible(tx, matchId);
       const [session] = await tx
         .select()
@@ -296,7 +296,7 @@ export class BroadcastService {
       reason: string;
     },
   ) {
-    return this.database.db.transaction(async (tx) => {
+    const load = async (tx: Tx) => {
       await tx.execute(STAFF_LOCK);
       const [session] = await tx
         .select()
@@ -308,6 +308,18 @@ export class BroadcastService {
         throw new ConflictException('Stream has ended');
       if (session.version !== i.version)
         throw new ConflictException('Stream changed; refresh its status');
+      return session;
+    };
+    // The provider check runs between transactions; the version check below rejects any change made meanwhile.
+    if (i.action === 'live') {
+      const { providerSessionId } = await this.database.db.transaction(load);
+      if (!(await this.provider.publisherReady(providerSessionId!)))
+        throw new ConflictException(
+          'A server-observed screen track is required before publishing live',
+        );
+    }
+    return this.database.db.transaction(async (tx) => {
+      const session = await load(tx);
       if (i.action === 'end' || i.action === 'takedown') {
         await this.finish(
           tx,
@@ -329,13 +341,6 @@ export class BroadcastService {
           .where(eq(s.streamSessions.id, session.id));
         return { state: session.state, version: session.version };
       }
-      if (
-        i.action === 'live' &&
-        !(await this.provider.publisherReady(session.providerSessionId!))
-      )
-        throw new ConflictException(
-          'A server-observed screen track is required before publishing live',
-        );
       const state = i.action === 'live' ? 'live' : 'interrupted';
       await tx
         .update(s.streamSessions)
@@ -368,11 +373,11 @@ export class BroadcastService {
         .where(eq(s.streamSessions.providerSessionId, event.room!.name));
       if (!session) return { accepted: true };
       const duplicate = await tx.execute(
-        sql`select 1 from audit_events where resource_id=${session.id} and action='broadcast.webhook' and "after"->>'eventId'=${event.id} limit 1`,
+        sql`select 1 from audit_events where resource_type='stream' and resource_id=${session.id} and action='broadcast.webhook' and "after"->>'eventId'=${event.id} limit 1`,
       );
       if (duplicate.rows.length) return { accepted: true };
       const last = await tx.execute<{ n: string | null }>(
-        sql`select max(("after"->>'providerCreatedAt')::bigint) as n from audit_events where resource_id=${session.id} and action='broadcast.webhook'`,
+        sql`select max(("after"->>'providerCreatedAt')::bigint) as n from audit_events where resource_type='stream' and resource_id=${session.id} and action='broadcast.webhook'`,
       );
       const stale = Number(event.createdAt) < Number(last.rows[0].n ?? 0);
       await this.log(tx, null, session, 'webhook', 'Verified provider event', {
@@ -412,6 +417,7 @@ export class BroadcastService {
       .from(s.auditEvents)
       .where(
         and(
+          eq(s.auditEvents.resourceType, 'stream'),
           eq(s.auditEvents.resourceId, session.id),
           eq(s.auditEvents.action, 'broadcast.created'),
         ),
