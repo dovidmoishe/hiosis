@@ -78,7 +78,16 @@ export async function rehearseTicket(context, url, teams) {
     await page.route("**/market/transaction", (r) => {
       preparedTrades++;
       const order = r.request().postDataJSON();
-      assert.equal(order.limit, price.tokens);
+      // The ticket allows 1% slippage: buys accept fewer tokens, sells give up more.
+      const tokens = BigInt(price.tokens);
+      assert.equal(
+        order.limit,
+        String(
+          order.direction === "buy"
+            ? (tokens * 99n) / 100n
+            : (tokens * 101n + 99n) / 100n,
+        ),
+      );
       tx = makeTx(order.direction === "buy" ? 4 : 5);
       unsigned = tx
         .serialize({ requireAllSignatures: false })
