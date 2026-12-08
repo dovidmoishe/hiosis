@@ -9,6 +9,7 @@ import {
   formatName,
   type Title,
 } from '@/lib/catalogue-client';
+import { MAX_TIMER_MS } from '@/lib/timers';
 
 type Row = {
   id: string;
@@ -169,7 +170,7 @@ export function PlayerGames() {
       if (!until) return;
       const remaining = Date.parse(until) - Date.now();
       if (remaining <= 0) clear();
-      else timer = setTimeout(clear, remaining);
+      else timer = setTimeout(check, Math.min(remaining, MAX_TIMER_MS));
     };
     check();
     window.addEventListener('focus', check);

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Icon } from './icons';
+import { MAX_TIMER_MS } from '@/lib/timers';
 
 export function AdminNavigation({ capabilities, children }: { capabilities: string[]; children: React.ReactNode }) {
   const pathname = usePathname();
@@ -76,7 +77,7 @@ export function AdminSessionBoundary({ until, children }: { until: string; child
   const [expired, setExpired] = useState(false);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
-    const check = () => { clearTimeout(timer); const remaining = new Date(until).getTime() - Date.now(); if (remaining <= 0) { setExpired(true); router.refresh(); } else { setExpired(false); timer = setTimeout(check, remaining); } };
+    const check = () => { clearTimeout(timer); const remaining = new Date(until).getTime() - Date.now(); if (remaining <= 0) { setExpired(true); router.refresh(); } else { setExpired(false); timer = setTimeout(check, Math.min(remaining, MAX_TIMER_MS)); } };
     check(); window.addEventListener('focus', check);
     return () => { clearTimeout(timer); window.removeEventListener('focus', check); };
   }, [until, router]);

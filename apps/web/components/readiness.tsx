@@ -9,6 +9,7 @@ import {
   type Readiness,
 } from "@/lib/competition-client";
 import { Icon } from "./icons";
+import { MAX_TIMER_MS } from "@/lib/timers";
 
 type Policy = { id: string; revision: number; requirements: { mode: string } };
 function PolicyPicker({
@@ -66,7 +67,7 @@ function useReadinessExpiry(data: Readiness | null, clear: () => void) {
       clearTimeout(timer);
       const left = Date.parse(data.sessionExpiresAt!) - Date.now();
       if (left <= 0) clear();
-      else timer = setTimeout(clear, left);
+      else timer = setTimeout(check, Math.min(left, MAX_TIMER_MS));
     };
     check();
     window.addEventListener("focus", check);
