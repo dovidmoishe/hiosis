@@ -2,6 +2,7 @@ import { lineupCommitment } from './lineup';
 import {
   Connection,
   type AccountInfo,
+  type Commitment,
   PublicKey,
   SystemProgram,
   Transaction,
@@ -242,6 +243,61 @@ export function createAta(payer: PublicKey, owner: PublicKey, mint: PublicKey) {
   });
 }
 export { TOKEN };
+export const RPC_TIMEOUT_MS = 15_000;
+export class RpcTimeout extends Error {}
+export function withTimeout<T>(work: Promise<T>, ms = RPC_TIMEOUT_MS) {
+  let timer: NodeJS.Timeout | undefined;
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new RpcTimeout('Solana RPC timed out')),
+        ms,
+      );
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+// Every HTTP request is aborted after the timeout so a stalled node cannot hold a worker.
+export function marketConnection(
+  url: string,
+  commitment: Commitment,
+  ms = Number(process.env.MARKET_RPC_TIMEOUT_MS ?? RPC_TIMEOUT_MS),
+) {
+  return new Connection(url, {
+    commitment,
+    fetch: (input: string | URL | Request, init?: RequestInit) =>
+      fetch(input, { ...init, signal: AbortSignal.timeout(ms) }),
+  });
+}
+export type SignatureState = 'finalized' | 'failed' | 'expired' | 'pending';
+// Polls instead of subscribing, so callers can bound the wait and retry later.
+export async function signatureState(
+  rpc: Connection,
+  signature: string,
+  lastValidBlockHeight: number,
+  waitMs = 0,
+): Promise<SignatureState> {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const {
+      value: [status],
+    } = await withTimeout(
+      rpc.getSignatureStatuses([signature], {
+        searchTransactionHistory: true,
+      }),
+    );
+    if (status?.err) return 'failed';
+    if (status?.confirmationStatus === 'finalized') return 'finalized';
+    if (
+      !status &&
+      (await withTimeout(rpc.getBlockHeight('finalized'))) >
+        lastValidBlockHeight
+    )
+      return 'expired';
+    if (Date.now() >= deadline) return 'pending';
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+}
 export type MarketBinding = {
   fixture: string;
   tournament: string;
@@ -284,48 +340,54 @@ export class MarketClient {
       pool: derive('prizes', tournament),
     };
   }
-  async read(binding: MarketBinding) {
+  // Reads the official market at its PDA without assuming the current fixture terms.
+  async readMarket(fixture: string, tournament: string) {
     const {
       market: [market, bump],
       pool: [pool, poolBump],
-    } = this.addresses(binding.fixture, binding.tournament);
+    } = this.addresses(fixture, tournament);
     const {
       context,
       value: [m, p],
-    } = await this.rpc.getMultipleAccountsInfoAndContext(
-      [market, pool],
-      'confirmed',
+    } = await withTimeout(
+      this.rpc.getMultipleAccountsInfoAndContext([market, pool], 'confirmed'),
     );
     if (!m) return null;
-    if (
-      !p ||
-      !m.owner.equals(this.program) ||
-      !p.owner.equals(this.program) ||
-      m.executable ||
-      p.executable
-    )
+    if (!m.owner.equals(this.program) || m.executable)
       throw new Error('Unexpected account owner');
-    const state = decodeMarket(m.data),
-      prizes = decodePool(p.data);
+    const state = decodeMarket(m.data);
+    // Standalone v1 markets predate tournament pools and are never opened here.
+    if (state.version !== 2) throw new Error('Unsupported market version');
+    if (!p || !p.owner.equals(this.program) || p.executable)
+      throw new Error('Unexpected account owner');
+    const prizes = decodePool(p.data);
     if (
-      state.fixture !== binding.fixture ||
+      state.fixture !== fixture ||
       !state.pool?.equals(pool) ||
       state.bump !== bump ||
       prizes.bump !== poolBump ||
-      prizes.tournament !== binding.tournament ||
+      prizes.tournament !== tournament ||
       ![state, prizes].every(
         (a) =>
           a.creator.equals(this.creator) &&
           a.collateral.equals(this.collateral),
-      ) ||
-      !state.teams.every(
-        (t, i) =>
-          t === binding.teams[i] &&
-          state.wallets[i].toBase58() === binding.wallets[i],
       )
     )
       throw new Error('Fixture binding mismatch');
     return { market, pool, state, prizes, slot: context.slot };
+  }
+  async read(binding: MarketBinding) {
+    const live = await this.readMarket(binding.fixture, binding.tournament);
+    if (
+      live &&
+      !live.state.teams.every(
+        (t, i) =>
+          t === binding.teams[i] &&
+          live.state.wallets[i].toBase58() === binding.wallets[i],
+      )
+    )
+      throw new Error('Fixture binding mismatch');
+    return live;
   }
   async position(outcomes: PublicKey[], slot: number, holder: PublicKey) {
     const mints = [this.collateral, ...outcomes];
@@ -367,7 +429,7 @@ export class MarketClient {
       return null;
     const allocation =
       (live.state.fees * BigInt(live.state.teamShareBps)) / 10000n;
-    const net = live.state.pool ? allocation - allocation / 10n : allocation;
+    const net = allocation - allocation / 10n;
     const amount = net / BigInt(n) + BigInt(BigInt(index) < net % BigInt(n));
     if (!amount) return null;
     return { amount, n, index, authority, proof };

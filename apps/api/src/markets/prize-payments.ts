@@ -16,6 +16,7 @@ import {
   decodePool,
   meta,
   TOKEN,
+  withTimeout,
 } from './client';
 
 type Tx = Parameters<Parameters<DatabaseService['db']['transaction']>[0]>[0];
@@ -148,7 +149,7 @@ export class PrizePaymentWorker {
         or exists(select 1 from audit_events a where a.tournament_id=t.id and a.action='market.distributed')))`);
     for (const { id } of rows) {
       try {
-        if (await this.step(id)) await this.step(id);
+        await this.step(id);
       } catch (e) {
         console.error(
           'Tournament payout retry',
@@ -158,181 +159,244 @@ export class PrizePaymentWorker {
       }
     }
   }
+  // Result publication, reviews and tournament operations share STAFF_LOCK, so
+  // it is only held to read standings and to commit a decision. Chain reads
+  // and broadcasts happen between those short transactions.
   private async step(id: string) {
     const { chain } = this,
       { rpc } = chain,
       [pool, bump] = chain.addresses(id, id).pool;
-    return this.database.db.transaction(async (tx) => {
-      // Result publication, reviews and tournament operations share this lock.
-      await tx.execute(STAFF_LOCK);
-      const [prior] = await tx
-        .select()
-        .from(payments)
-        .where(eq(payments.tournamentId, id))
-        .for('update');
-      if (prior?.status === 'paid' || prior?.status === 'review') return false;
-      const save = async (
-        data: Omit<typeof payments.$inferInsert, 'tournamentId'>,
-      ) => {
+    const { prior, standings } = await this.database.db.transaction(
+      async (tx) => {
+        await tx.execute(STAFF_LOCK);
+        const [prior] = await tx
+          .select()
+          .from(payments)
+          .where(eq(payments.tournamentId, id));
+        return { prior, standings: await prizeStandings(tx, id) };
+      },
+    );
+    if (prior?.status === 'paid' || prior?.status === 'review') return;
+    // Commits only if the payment row is unchanged since it was read and, when
+    // given, the current standings still satisfy the decision.
+    const save = (
+      data: Omit<typeof payments.$inferInsert, 'tournamentId'>,
+      still?: (current: Awaited<ReturnType<typeof prizeStandings>>) => boolean,
+    ) =>
+      this.database.db.transaction(async (tx) => {
+        await tx.execute(STAFF_LOCK);
+        const [current] = await tx
+          .select()
+          .from(payments)
+          .where(eq(payments.tournamentId, id))
+          .for('update');
+        if (
+          current?.status !== prior?.status ||
+          current?.signature !== prior?.signature ||
+          (still && !still(await prizeStandings(tx, id)))
+        )
+          return false;
         await tx
           .insert(payments)
           .values({ tournamentId: id, ...data })
           .onConflictDoUpdate({ target: payments.tournamentId, set: data });
-      };
-      const wait = async (reason: string) => {
-        if (prior?.reason !== reason || prior.status !== 'waiting')
-          await save({
-            status: 'waiting',
-            reason,
-            signature: null,
-            wire: null,
-            lastHeight: null,
-            recipients: null,
-            snapshotId: null,
-            amounts: null,
-          });
-        return false;
-      };
-      const standings = await prizeStandings(tx, id);
-      if (typeof standings === 'string' && prior?.status !== 'signed')
-        return wait(standings);
-      const epoch = await rpc.getEpochInfo('finalized');
-      const info = await rpc.getAccountInfo(pool, {
+        return true;
+      });
+    const wait = async (reason: string) => {
+      if (prior?.reason !== reason || prior.status !== 'waiting')
+        await save({
+          status: 'waiting',
+          reason,
+          signature: null,
+          wire: null,
+          lastHeight: null,
+          recipients: null,
+          snapshotId: null,
+          amounts: null,
+        });
+    };
+    if (typeof standings === 'string' && prior?.status !== 'signed')
+      return wait(standings);
+    const epoch = await withTimeout(rpc.getEpochInfo('finalized'));
+    const info = await withTimeout(
+      rpc.getAccountInfo(pool, {
         commitment: 'finalized',
         minContextSlot: epoch.absoluteSlot,
-      });
-      if (!info || !info.owner.equals(chain.program))
-        throw new Error('Tournament pool unavailable');
-      const state = decodePool(info.data);
+      }),
+    );
+    if (!info || !info.owner.equals(chain.program))
+      throw new Error('Tournament pool unavailable');
+    const state = decodePool(info.data);
+    if (
+      state.tournament !== id ||
+      state.bump !== bump ||
+      !state.creator.equals(this.creator.publicKey) ||
+      !state.reviewer.equals(this.reviewer.publicKey) ||
+      !state.collateral.equals(chain.collateral) ||
+      !state.vault.equals(ata(pool, chain.collateral))
+    )
+      throw new Error('Tournament pool binding mismatch');
+    if (state.paid) {
       if (
-        state.tournament !== id ||
-        state.bump !== bump ||
-        !state.creator.equals(this.creator.publicKey) ||
-        !state.reviewer.equals(this.reviewer.publicKey) ||
-        !state.collateral.equals(chain.collateral) ||
-        !state.vault.equals(ata(pool, chain.collateral))
-      )
-        throw new Error('Tournament pool binding mismatch');
-      if (state.paid) {
+        !prior?.signature ||
+        !prior.recipients ||
+        state.snapshot !== prior.snapshotId
+      ) {
+        await save({
+          status: 'review',
+          reason: 'Pool already paid; reconcile the external payment',
+          wire: null,
+        });
+        return;
+      }
+      const receipt = await withTimeout(
+        rpc.getParsedTransaction(prior.signature, {
+          commitment: 'finalized',
+          maxSupportedTransactionVersion: 0,
+        }),
+      );
+      if (!receipt?.meta) {
+        // The stored payment can no longer land, so another transaction paid.
         if (
-          !prior?.signature ||
-          !prior.recipients ||
-          state.snapshot !== prior.snapshotId
+          epoch.blockHeight !== undefined &&
+          prior.lastHeight !== null &&
+          epoch.blockHeight > prior.lastHeight
         ) {
           await save({
             status: 'review',
-            reason: 'Pool already paid; reconcile the external payment',
+            reason: 'Pool paid without the stored payment; reconcile it',
             wire: null,
           });
-          return false;
+          return;
         }
-        const receipt = await rpc.getParsedTransaction(prior.signature, {
-          commitment: 'finalized',
-          maxSupportedTransactionVersion: 0,
-        });
-        if (!receipt?.meta)
-          throw new Error('Waiting for finalized payment receipt');
-        if (receipt.meta.err) {
-          await save({
-            status: 'review',
-            reason: 'Pool paid by a different transaction',
-            wire: null,
-          });
-          return false;
-        }
-        const balances = (
-          which: 'preTokenBalances' | 'postTokenBalances',
-          index: number,
-        ) =>
-          receipt.meta?.[which]?.find(
-            (t) =>
-              t.accountIndex === index &&
-              t.mint === chain.collateral.toBase58(),
-          )?.uiTokenAmount.amount;
-        const delta = (address: PublicKey) => {
-          const index = receipt.transaction.message.accountKeys.findIndex((k) =>
-            k.pubkey.equals(address),
-          );
-          if (index < 0 || !balances('postTokenBalances', index))
-            throw new Error('Incomplete prize balance receipt');
-          return (
-            BigInt(balances('postTokenBalances', index)!) -
-            BigInt(balances('preTokenBalances', index) ?? '0')
-          );
-        };
-        const total = -delta(state.vault);
-        const amounts = prior.recipients.map((r) =>
-          delta(ata(new PublicKey(r.wallet), chain.collateral)),
-        );
-        const weights = state.shares.slice(0, amounts.length);
-        const denominator = BigInt(weights.reduce((a, b) => a + b, 0));
-        const expected = weights.map((b) => (total * BigInt(b)) / denominator);
-        expected[0] = total - expected.slice(1).reduce((a, b) => a + b, 0n);
-        if (amounts.some((v, i) => v !== expected[i]))
-          throw new Error('Tournament prize balance mismatch');
-        await save({
-          status: 'paid',
-          reason: null,
-          wire: null,
-          amounts: amounts.map(String),
-        });
-        return false;
+        throw new Error('Waiting for finalized payment receipt');
       }
-      if (prior?.status === 'signed') {
-        if (epoch.blockHeight === undefined)
-          throw new Error('Finalized block height unavailable');
-        if (epoch.blockHeight > prior.lastHeight!)
-          return wait('Refreshing expired payment');
-        if (
-          typeof standings === 'string' ||
-          state.pending !== 0n ||
-          prizeTieNeedsReview(standings.recipients, state.shares) ||
-          standings.snapshot !== prior.snapshotId ||
-          standings.recipients.length !== prior.recipients?.length ||
-          standings.recipients.some(
-            (r, i) =>
-              r.team !== prior.recipients?.[i]?.team ||
-              r.wallet !== prior.recipients[i].wallet,
-          )
-        )
-          return false;
-        await rpc.sendRawTransaction(Buffer.from(prior.wire!, 'base64'), {
+      if (receipt.meta.err) {
+        await save({
+          status: 'review',
+          reason: 'Pool paid by a different transaction',
+          wire: null,
+        });
+        return;
+      }
+      const balances = (
+        which: 'preTokenBalances' | 'postTokenBalances',
+        index: number,
+      ) =>
+        receipt.meta?.[which]?.find(
+          (t) =>
+            t.accountIndex === index && t.mint === chain.collateral.toBase58(),
+        )?.uiTokenAmount.amount;
+      const delta = (address: PublicKey) => {
+        const index = receipt.transaction.message.accountKeys.findIndex((k) =>
+          k.pubkey.equals(address),
+        );
+        if (index < 0 || !balances('postTokenBalances', index))
+          throw new Error('Incomplete prize balance receipt');
+        return (
+          BigInt(balances('postTokenBalances', index)!) -
+          BigInt(balances('preTokenBalances', index) ?? '0')
+        );
+      };
+      const total = -delta(state.vault);
+      const amounts = prior.recipients.map((r) =>
+        delta(ata(new PublicKey(r.wallet), chain.collateral)),
+      );
+      const weights = state.shares.slice(0, amounts.length);
+      const denominator = BigInt(weights.reduce((a, b) => a + b, 0));
+      const expected = weights.map((b) => (total * BigInt(b)) / denominator);
+      expected[0] = total - expected.slice(1).reduce((a, b) => a + b, 0n);
+      if (amounts.some((v, i) => v !== expected[i]))
+        throw new Error('Tournament prize balance mismatch');
+      await save({
+        status: 'paid',
+        reason: null,
+        wire: null,
+        amounts: amounts.map(String),
+      });
+      return;
+    }
+    if (prior?.status === 'signed') {
+      if (epoch.blockHeight === undefined)
+        throw new Error('Finalized block height unavailable');
+      if (epoch.blockHeight > prior.lastHeight!)
+        return wait('Refreshing expired payment');
+      if (
+        typeof standings === 'string' ||
+        state.pending !== 0n ||
+        prizeTieNeedsReview(standings.recipients, state.shares) ||
+        !sameStandings(standings, {
+          snapshot: prior.snapshotId!,
+          recipients: prior.recipients ?? [],
+        })
+      )
+        return;
+      // The stored signature is reused until it lands or expires.
+      await withTimeout(
+        rpc.sendRawTransaction(Buffer.from(prior.wire!, 'base64'), {
           preflightCommitment: 'confirmed',
           maxRetries: 0,
-        });
-        return false;
-      }
-      if (typeof standings === 'string') return wait(standings);
-      if (prizeTieNeedsReview(standings.recipients, state.shares))
-        return wait('A shared placement has different prize amounts');
-      if (state.pending !== 0n)
-        return wait('Waiting for fixture fee distributions');
-      const balance = await rpc.getTokenAccountBalance(
-        state.vault,
-        'finalized',
+        }),
       );
-      if (BigInt(balance.value.amount) === 0n)
-        return wait('No prize funds to distribute');
-      const block = await rpc.getLatestBlockhash('finalized');
-      const payment = prizeTransaction(
-        chain,
-        this.reviewer.publicKey,
-        pool,
-        standings.snapshot,
-        standings.recipients,
-      );
-      payment.recentBlockhash = block.blockhash;
-      payment.sign(this.creator, this.reviewer);
-      await save({
+      return;
+    }
+    if (typeof standings === 'string') return wait(standings);
+    if (prizeTieNeedsReview(standings.recipients, state.shares))
+      return wait('A shared placement has different prize amounts');
+    if (state.pending !== 0n)
+      return wait('Waiting for fixture fee distributions');
+    const balance = await withTimeout(
+      rpc.getTokenAccountBalance(state.vault, 'finalized'),
+    );
+    if (BigInt(balance.value.amount) === 0n)
+      return wait('No prize funds to distribute');
+    const block = await withTimeout(rpc.getLatestBlockhash('finalized'));
+    const payment = prizeTransaction(
+      chain,
+      this.reviewer.publicKey,
+      pool,
+      standings.snapshot,
+      standings.recipients,
+    );
+    payment.recentBlockhash = block.blockhash;
+    payment.sign(this.creator, this.reviewer);
+    const wire = payment.serialize().toString('base64');
+    // The signed payment is committed before its first broadcast.
+    const saved = await save(
+      {
         status: 'signed',
         snapshotId: standings.snapshot,
         recipients: standings.recipients,
         signature: bs58.encode(payment.signature!),
-        wire: payment.serialize().toString('base64'),
+        wire,
         lastHeight: block.lastValidBlockHeight,
         reason: null,
-      });
-      return true;
-    });
+      },
+      (current) =>
+        typeof current !== 'string' && sameStandings(current, standings),
+    );
+    if (saved)
+      await withTimeout(
+        rpc.sendRawTransaction(Buffer.from(wire, 'base64'), {
+          preflightCommitment: 'confirmed',
+          maxRetries: 0,
+        }),
+      );
   }
+}
+
+function sameStandings(
+  a: { snapshot: string; recipients: Recipient[] },
+  b: { snapshot: string; recipients: Recipient[] },
+) {
+  return (
+    a.snapshot === b.snapshot &&
+    a.recipients.length === b.recipients.length &&
+    a.recipients.every(
+      (r, i) =>
+        r.team === b.recipients[i].team &&
+        r.wallet === b.recipients[i].wallet &&
+        r.position === b.recipients[i].position,
+    )
+  );
 }

@@ -8,6 +8,7 @@ import type { MarketsService } from './markets.service';
 import type { OpeningChain } from './opening-chain';
 
 type Db = Pick<DatabaseService['db'], 'execute'>;
+type Tx = Parameters<Parameters<DatabaseService['db']['transaction']>[0]>[0];
 type Opening = {
   opensAt: string;
   cutoff: number;
@@ -81,9 +82,7 @@ export class OpeningWorker {
       order by m.scheduled_at,m.id`);
     for (const row of candidates.rows) {
       try {
-        // Commit the reservation before the first possible funding broadcast.
-        if (await this.process(row.id, row.tournament))
-          await this.process(row.id, row.tournament);
+        await this.process(row.id, row.tournament);
       } catch (error) {
         if (!(
           error instanceof ConflictException ||
@@ -98,7 +97,130 @@ export class OpeningWorker {
     }
   }
 
+  // Chain reads, pool creation and broadcasts happen outside the database
+  // transaction. Each transaction only decides or commits the signed funding,
+  // which is saved before its first broadcast.
   private async process(id: string, tournament: string) {
+    const observation = await this.chain.observe(id, tournament);
+    const plan = await this.locked<
+      | { broadcast: string }
+      | {
+          binding: Awaited<ReturnType<MarketsService['binding']>>;
+          cutoff: number;
+          seed: number;
+        }
+    >(id, tournament, async (tx, prior, terms) => {
+      const ready = this.ready(terms);
+      if (!prior && !ready) return null;
+      if (observation.exists) {
+        if (prior)
+          await tx.execute(
+            sql`update fixture_funding set signed_transaction=null where match_id=${id}`,
+          );
+        else
+          await tx.insert(fixtureFunding).values({
+            matchId: id,
+            tournamentId: tournament,
+            seed: 0,
+            cutoff: terms!.cutoff,
+            lastHeight: 0,
+          });
+        return null;
+      }
+      if (prior && observation.height > prior.last_height) {
+        await tx.execute(sql`delete from fixture_funding where match_id=${id}`);
+        return null;
+      }
+      if (!ready) return null;
+      const binding = await this.markets.binding(id, tx);
+      if (!binding.acceptingTrades) return null;
+      if (prior) {
+        if (Number(prior.cutoff_seconds) !== terms!.cutoff) return null;
+        const txData = Transaction.from(
+          Buffer.from(prior.signed_transaction!, 'base64'),
+        );
+        const fund = txData.instructions.find((ix) => ix.data[0] === 14);
+        return fund?.data.subarray(17, 113).equals(identity(binding))
+          ? { broadcast: prior.signed_transaction! }
+          : null;
+      }
+      if (Number(terms!.committed) + terms!.seed > terms!.budget) return null;
+      // One preparation per tournament at a time keeps the budget check honest.
+      if (preparing.has(tournament)) return null;
+      preparing.add(tournament);
+      return { binding, cutoff: terms!.cutoff, seed: terms!.seed };
+    });
+    if (!plan) return;
+    if ('broadcast' in plan) return this.chain.broadcast(plan.broadcast);
+    let bytes: string | null;
+    try {
+      const prepared = await this.chain.prepare(
+        plan.binding,
+        plan.cutoff,
+        plan.seed,
+      );
+      bytes = await this.locked(id, tournament, async (tx, prior, terms) => {
+        // Recheck the decision; anything that changed meanwhile waits a tick.
+        if (
+          prior ||
+          !terms ||
+          !this.ready(terms) ||
+          terms.cutoff !== plan.cutoff ||
+          terms.seed !== plan.seed ||
+          Number(terms.committed) + terms.seed > terms.budget
+        )
+          return null;
+        const binding = await this.markets.binding(id, tx);
+        if (
+          !binding.acceptingTrades ||
+          !identity(binding).equals(identity(plan.binding))
+        )
+          return null;
+        await tx.execute(
+          sql`update market_automation set funding_issue=${prepared.issue ?? null} where tournament_id=${tournament}`,
+        );
+        if (!prepared.bytes) return null;
+        await tx.insert(fixtureFunding).values({
+          matchId: id,
+          tournamentId: tournament,
+          seed: terms.seed,
+          cutoff: terms.cutoff,
+          transaction: prepared.bytes,
+          lastHeight: prepared.height,
+        });
+        return prepared.bytes;
+      });
+    } finally {
+      preparing.delete(tournament);
+    }
+    if (bytes) await this.chain.broadcast(bytes);
+  }
+
+  private ready(terms?: Opening) {
+    return !!(
+      terms?.active &&
+      terms.enabled &&
+      terms.due &&
+      terms.opponents === 2 &&
+      terms.lineups === 2
+    );
+  }
+
+  private locked<T>(
+    id: string,
+    tournament: string,
+    work: (
+      tx: Tx,
+      prior:
+        | {
+            signed_transaction: string | null;
+            last_height: number;
+            cutoff_seconds: string;
+          }
+        | undefined,
+      terms: Opening | undefined,
+    ) => Promise<T | null>,
+  ) {
     return this.database.db.transaction(async (tx) => {
       await tx.execute(
         sql`select tournament_id from market_automation where tournament_id=${tournament} for update`,
@@ -113,73 +235,15 @@ export class OpeningWorker {
       }>(
         sql`select signed_transaction,last_height,cutoff_seconds from fixture_funding where match_id=${id}`,
       );
-      if (prior && !prior.signed_transaction) return false;
-      const terms = await openingTerms(tx, id);
-      const ready =
-        terms?.active &&
-        terms.enabled &&
-        terms.due &&
-        terms.opponents === 2 &&
-        terms.lineups === 2;
-      if (!prior && !ready) return false;
-      const observation = await this.chain.observe(id, tournament);
-      if (observation.exists) {
-        if (prior)
-          await tx.execute(
-            sql`update fixture_funding set signed_transaction=null where match_id=${id}`,
-          );
-        else
-          await tx.insert(fixtureFunding).values({
-            matchId: id,
-            tournamentId: tournament,
-            seed: 0,
-            cutoff: terms.cutoff,
-            lastHeight: 0,
-          });
-        return false;
-      }
-      if (prior && observation.height > prior.last_height) {
-        await tx.execute(sql`delete from fixture_funding where match_id=${id}`);
-        return false;
-      }
-      if (!ready) return false;
-      const binding = await this.markets.binding(id, tx);
-      if (!binding.acceptingTrades) return false;
-      if (prior?.signed_transaction) {
-        if (Number(prior.cutoff_seconds) !== terms.cutoff) return false;
-        const txData = Transaction.from(
-          Buffer.from(prior.signed_transaction, 'base64'),
-        );
-        const fund = txData.instructions.find((ix) => ix.data[0] === 14);
-        const ids = Buffer.concat([
-          ...binding.teams.map((t) =>
-            Buffer.from(t.replaceAll('-', ''), 'hex'),
-          ),
-          ...binding.wallets.map((w) => new PublicKey(w).toBuffer()),
-        ]);
-        if (fund?.data.subarray(17, 113).equals(ids))
-          await this.chain.broadcast(prior.signed_transaction);
-        return false;
-      }
-      if (Number(terms.committed) + terms.seed > terms.budget) return false;
-      const prepared = await this.chain.prepare(
-        binding,
-        terms.cutoff,
-        terms.seed,
-      );
-      await tx.execute(
-        sql`update market_automation set funding_issue=${prepared.issue ?? null} where tournament_id=${tournament}`,
-      );
-      if (!prepared.bytes) return false;
-      await tx.insert(fixtureFunding).values({
-        matchId: id,
-        tournamentId: tournament,
-        seed: terms.seed,
-        cutoff: terms.cutoff,
-        transaction: prepared.bytes,
-        lastHeight: prepared.height,
-      });
-      return true;
+      if (prior && !prior.signed_transaction) return null;
+      return work(tx, prior, await openingTerms(tx, id));
     });
   }
 }
+
+const preparing = new Set<string>();
+const identity = (binding: { teams: string[]; wallets: string[] }) =>
+  Buffer.concat([
+    ...binding.teams.map((t) => Buffer.from(t.replaceAll('-', ''), 'hex')),
+    ...binding.wallets.map((w) => new PublicKey(w).toBuffer()),
+  ]);
