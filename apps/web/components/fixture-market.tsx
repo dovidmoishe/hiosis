@@ -151,8 +151,12 @@ export function FixtureMarket({
   const receiptButton = useRef<HTMLButtonElement>(null);
   const working = useRef(false);
   useEffect(() => {
-    let active = true;
+    let active = true,
+      loading = false;
     const load = async () => {
+      // Skip a tick while a request is in flight so an older response cannot land last.
+      if (loading) return;
+      loading = true;
       try {
         const m = await request<Market>(base);
         if (active) {
@@ -170,6 +174,8 @@ export function FixtureMarket({
           setReconnecting(true);
           setLoadStatus((s) => (s === "ready" ? s : "error"));
         }
+      } finally {
+        loading = false;
       }
     };
     void load();
@@ -316,6 +322,7 @@ export function FixtureMarket({
       (verified && verified.wasClaim !== claimable)
     ) {
       setVerification(null);
+      setReview(null);
       setMessage("Market status changed. Check the fixture before continuing.");
       return;
     }
@@ -416,6 +423,13 @@ export function FixtureMarket({
           limit,
           expiry: String(expires),
         });
+        const received = BigInt(prepared.price.tokens);
+        if (
+          direction === "buy"
+            ? received < BigInt(limit)
+            : received > BigInt(limit)
+        )
+          throw new Error("Price moved. Review a new quote.");
         setReview({ ...prepared, account, wallet, limit, expires });
       }
     } catch (e) {
