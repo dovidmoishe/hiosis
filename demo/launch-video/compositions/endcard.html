@@ -1,0 +1,51 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: #1b0f13; font-family: "Geist", sans-serif; }
+    #e-q { position: absolute; left: 0; right: 0; top: 300px; text-align: center; color: #fcfbf7; font-weight: 800; font-size: 150px; letter-spacing: -0.05em; line-height: 1.02; }
+    #e-q span { display: inline-block; }
+    #e-q .accent { color: #ed8680; }
+    #e-flood { position: absolute; inset: 0; background: #f0efea; }
+    #e-lock { position: absolute; left: 0; right: 0; top: 300px; height: 300px; display: flex; align-items: center; justify-content: center; gap: 44px; }
+    #e-mark { width: 246px; height: 300px; overflow: visible; }
+    #e-word-wrap { overflow: hidden; }
+    #e-word { display: block; color: #292323; font-weight: 700; font-size: 236px; letter-spacing: -0.055em; line-height: 1; padding: 0 10px 20px 0; }
+    #e-tag { position: absolute; left: 0; right: 0; top: 680px; text-align: center; color: #292323; font-weight: 700; font-size: 72px; letter-spacing: -0.04em; }
+    #e-tag span { display: inline-block; }
+    #e-tag .accent { color: #c92b3b; }
+    #e-foot { position: absolute; left: 0; right: 0; top: 820px; text-align: center; color: #655e5c; font-weight: 500; font-size: 36px; }
+  </style>
+  <div id="root" data-composition-id="endcard" data-width="1920" data-height="1080">
+    <h2 id="e-q" class="clip" data-start="0" data-duration="2.6" data-track-index="2"><span>Every</span> <span>game</span><br /><span class="accent">deserves</span> <span class="accent">a</span> <span class="accent">stage</span></h2>
+    <div id="e-end" class="clip" style="position:absolute;inset:0" data-start="2.5" data-duration="4.5" data-track-index="1">
+      <div id="e-flood"></div>
+      <div id="e-lock">
+        <svg id="e-mark" viewBox="0 0 64 78" fill="none" aria-hidden="true">
+          <g class="e-p"><path d="m30 2 10 10v54L30 77 20 66V12Z" fill="#17171b"/><path d="m30 2 10 10-10 7-10-7Z" fill="#efbec2"/><path d="M30 19 40 12v54L30 77Z" fill="#3d3d43"/><path d="M30 2v75L20 66V12Z" fill="#111114"/><path d="M30 3v73" stroke="#c92b3b" stroke-width=".8"/></g>
+          <g class="e-p"><path d="m13 18 5 7v34l-7 9-9-10V31Z" fill="#202025"/><path d="m13 18 5 7-7 8-9-2Z" fill="#e8b6bc"/><path d="M11 33v35l7-9V25Z" fill="#7e343e"/><path d="M13 20l-2 46" stroke="#c92b3b" stroke-width=".8"/></g>
+          <g class="e-p"><path d="m48 18 13 13v27L49 68l-6-9V25Z" fill="#26262a"/><path d="m48 18 13 13-11 3-7-9Z" fill="#e8b6bc"/><path d="M50 34v33l11-9V31Z" fill="#111114"/><path d="M48 20l2 46" stroke="#c92b3b" stroke-width=".8"/></g>
+        </svg>
+        <div id="e-word-wrap"><span id="e-word">Hiosis</span></div>
+      </div>
+      <p id="e-tag"><span>Same</span> <span>games.</span> <span class="accent">Bigger</span> <span class="accent">possibilities.</span></p>
+      <p id="e-foot">Immortalz Gaming · Built on Solana</p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      document.querySelectorAll("#e-q span").forEach((w, i) =>
+        tl.fromTo(w, { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, (i < 2 ? 0.1 + i * 0.1 : 1.1 + (i - 2) * 0.1)));
+      tl.fromTo("#e-flood", { clipPath: "circle(0% at 50% 45%)" }, { clipPath: "circle(75% at 50% 45%)", duration: 0.45, ease: "power2.inOut" }, 2.5);
+      const parts = document.querySelectorAll(".e-p");
+      [0, 1, 2].forEach((i) =>
+        tl.fromTo(parts[i], { y: 90, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: "expo.out" }, 2.85 + [0, 0.14, 0.24][i]));
+      tl.fromTo("#e-mark", { x: 330 }, { x: 0, duration: 0.7, ease: "power3.inOut" }, 3.4);
+      tl.fromTo("#e-word", { xPercent: -105 }, { xPercent: 0, duration: 0.7, ease: "expo.out" }, 3.6);
+      document.querySelectorAll("#e-tag span").forEach((w, i) =>
+        tl.fromTo(w, { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, 4.3 + i * 0.1));
+      tl.fromTo("#e-foot", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 4.9);
+      window.__timelines["endcard"] = tl;
+    })();
+  </script>
+</template>

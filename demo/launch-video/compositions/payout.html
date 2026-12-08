@@ -1,0 +1,131 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    @font-face { font-family: "Geist Mono"; src: url("assets/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: #f0efea; font-family: "Geist", sans-serif; color: #292323; }
+    #p-cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+    #p-page { width: 1262px; padding-top: 8px; font-size: 16px; position: relative; }
+    .p-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 20px; }
+    .p-head h3 { font-size: 34px; font-weight: 600; letter-spacing: -0.035em; }
+    .p-head small { color: #655e5c; font-size: 16px; }
+    .p-card { background: #fffefa; border: 1px solid #dedbd4; border-radius: 18px; overflow: hidden; }
+    .p-odds { background: #3a171d; color: #fcfbf7; padding: 34px 32px 38px; display: flex; justify-content: space-between; }
+    .p-odds small { display: block; font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+    .p-odds b { font-size: 56px; font-weight: 700; letter-spacing: -0.045em; line-height: 1; }
+    .p-stats { display: grid; grid-template-columns: repeat(3, 1fr); padding: 20px 20px 18px; }
+    .p-stats span { display: block; color: #655e5c; font-size: 16px; margin-bottom: 8px; }
+    .p-stats b { font-size: 18px; font-weight: 600; }
+    .p-row { display: grid; grid-template-columns: 726px 1fr; gap: 16px; margin-top: 16px; }
+    .p-box { padding: 28px 26px; }
+    .p-box h4 { font-size: 20px; font-weight: 700; margin-bottom: 18px; letter-spacing: -0.02em; }
+    .p-win small { display: block; color: #655e5c; font-size: 18px; margin-bottom: 8px; }
+    .p-win b { font-size: 36px; font-weight: 700; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+    .p-win em { font-style: normal; font-size: 18px; color: #655e5c; margin-left: 6px; }
+    .p-btn { margin-top: 20px; display: inline-flex; align-items: center; height: 42px; padding: 0 22px; border-radius: 999px; background: #35171d; color: #fcfbf7; font-size: 17px; font-weight: 600; }
+    .p-pos { display: flex; justify-content: space-between; padding: 14px 0; border-bottom: 1px solid #e6e2dc; font-size: 18px; color: #655e5c; }
+    .p-pos b { color: #292323; font-weight: 600; }
+    #p-dim { position: absolute; inset: -400px; background: #292323; opacity: 0; }
+    #p-modal { position: absolute; left: 50%; top: 250px; width: 420px; margin-left: -210px; background: #fffefa; border-radius: 16px; padding: 26px; box-shadow: 0 30px 60px #0003; opacity: 0; }
+    #p-modal h5 { font-size: 22px; font-weight: 700; margin-bottom: 8px; letter-spacing: -0.02em; }
+    #p-modal p { font-size: 18px; color: #655e5c; margin-bottom: 22px; }
+    #p-modal div { display: flex; justify-content: flex-end; gap: 10px; font-size: 17px; font-weight: 600; }
+    #p-modal span { padding: 10px 18px; border-radius: 999px; }
+    #p-modal .go { background: #35171d; color: #fcfbf7; }
+    .cursor { position: absolute; left: 0; top: 0; width: 64px; height: 64px; }
+    #p-num { background: #1b0f13; color: #fcfbf7; }
+    #p-num-row { position: absolute; left: 0; right: 0; top: 360px; display: flex; justify-content: center; align-items: baseline; gap: 60px; font-family: "Geist Mono", monospace; font-weight: 500; font-variant-numeric: tabular-nums; }
+    #p-in { font-size: 120px; color: #b3aaa6; }
+    #p-arrow { font-size: 110px; color: #ed8680; font-family: "Geist", sans-serif; }
+    #p-out { font-size: 190px; color: #fcfbf7; letter-spacing: -0.03em; }
+    #p-num-cap { position: absolute; left: 0; right: 0; top: 640px; text-align: center; font-size: 56px; font-weight: 600; letter-spacing: -0.025em; color: #ece6e2; }
+    #p-num-cap b { color: #ed8680; font-weight: 600; }
+    #p-ledger { background: #fcfbf7; }
+    #p-l-title { position: absolute; left: 0; right: 0; top: 96px; text-align: center; font-size: 104px; font-weight: 800; letter-spacing: -0.05em; line-height: 1; }
+    #p-l-title span { display: inline-block; }
+    #p-l-title .accent { color: #c92b3b; }
+    #p-l-sub { position: absolute; left: 0; right: 0; top: 214px; text-align: center; font-size: 38px; font-weight: 500; color: #655e5c; letter-spacing: -0.015em; }
+    #p-rows { position: absolute; left: 170px; right: 170px; top: 300px; font-size: 34px; }
+    .p-l { display: grid; grid-template-columns: 1fr 300px 430px; align-items: center; height: 94px; border-bottom: 2px solid #e6e2dc; }
+    .p-l.h { height: 64px; font-size: 28px; font-weight: 600; letter-spacing: 0.08em; color: #655e5c; }
+    .p-l .amt { font-family: "Geist Mono", monospace; font-weight: 600; text-align: right; padding-right: 60px; font-variant-numeric: tabular-nums; }
+    .p-l .sig { font-family: "Geist Mono", monospace; font-size: 28px; color: #655e5c; }
+    .p-l span:first-child { font-weight: 600; }
+    #p-foot { position: absolute; left: 170px; right: 170px; top: 960px; display: flex; justify-content: space-between; font-size: 26px; color: #655e5c; }
+  </style>
+  <div id="root" data-composition-id="payout" data-width="1920" data-height="1080">
+    <div id="p-a" class="clip" style="position:absolute;inset:0" data-start="0" data-duration="3.75" data-track-index="1">
+      <div id="p-cam">
+        <div id="p-page">
+          <div class="p-head"><h3>Market overview</h3><small>Devnet · Test USDC</small></div>
+          <div class="p-card">
+            <div class="p-odds"><div><small>YES · Falcon</small><b>Won</b></div><div style="text-align:right"><small>NO · Zanta</small><b>Lost</b></div></div>
+            <div class="p-stats"><div><span>Volume</span><b>1,000 Test USDC</b></div><div><span>Trading fee</span><b>1%</b></div><div><span>Trading cutoff</span><b>Dec 7, 3:56 PM GMT+1</b></div></div>
+          </div>
+          <div class="p-row">
+            <div class="p-card p-box p-win"><h4>Payout</h4><small>Winning position</small><b>1,909.09</b><em>Test USDC</em><br /><span class="p-btn">Claim</span></div>
+            <div class="p-card p-box"><h4>Your position</h4>
+              <div class="p-pos"><span>Available balance</span><b>0 Test USDC</b></div>
+              <div class="p-pos"><span>YES · Falcon</span><b>1,909.09 tokens</b></div>
+              <div class="p-pos" style="border:0"><span>NO · Zanta</span><b>0 tokens</b></div>
+            </div>
+          </div>
+          <div id="p-dim"></div>
+          <div id="p-modal"><h5>Review claim</h5><p>1,909.09 Test USDC</p><div><span>Cancel</span><span class="go">Confirm claim with Turnkey</span></div></div>
+        </div>
+      </div>
+      <svg id="p-cursor" class="cursor" viewBox="0 0 24 24"><path d="M4 2.5v17.2l4.6-4.4 3.1 7 3-1.3-3-6.9h6.5Z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+    </div>
+    <div id="p-num" class="clip" style="position:absolute;inset:0" data-start="3.6" data-duration="2.6" data-track-index="2">
+      <div id="p-num-row"><span id="p-in">1,010</span><span id="p-arrow">→</span><span id="p-out">1,909.09</span></div>
+      <p id="p-num-cap">Backed Falcon. <b>Got paid.</b></p>
+    </div>
+    <div id="p-ledger" class="clip" style="position:absolute;inset:0" data-start="6.2" data-duration="4.8" data-track-index="1">
+      <h2 id="p-l-title"><span>Players</span> <span>get</span> <span class="accent">paid</span></h2>
+      <p id="p-l-sub">Their team wins, they earn a cut of every trade on the match</p>
+      <div id="p-rows">
+        <div class="p-l h"><span>WHO</span><span class="amt">TEST USDC</span><span>BASIS</span></div>
+        <div class="p-l"><span>Falcon player one</span><span class="amt">2.250000</span><span class="sig">22.5% of the fee</span></div>
+        <div class="p-l"><span>Falcon player two</span><span class="amt">2.250000</span><span class="sig">22.5% of the fee</span></div>
+        <div class="p-l"><span>Each ranked team owner</span><span class="amt">0.250000</span><span class="sig">2.5% of the fee</span></div>
+        <div class="p-l"><span>Spectator claim</span><span class="amt">1,909.090000</span><span class="sig">winning tokens</span></div>
+        <div class="p-l"><span>Hiosis fee</span><span class="amt">5.000000</span><span class="sig">50% of the fee</span></div>
+      </div>
+      <p id="p-foot"><span>Scaled 1000× from our Solana Devnet run · same pricing and split</span><span>The 10 Test USDC fee, shared out</span></p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const cam = (s, px, py) => ({ scale: s, x: 960 - px * s, y: 540 - py * s });
+      const wide = cam(1.45, 631, 330);
+      tl.fromTo("#p-cam", { ...wide, scale: 1.6, x: wide.x - 100, y: wide.y - 50 }, { ...wide, duration: 0.6, ease: "expo.out" }, 0);
+      const at = (px, py) => ({ x: wide.x + px * wide.scale - 8, y: wide.y + py * wide.scale - 6 });
+      const click = (t) => {
+        tl.to("#p-cursor", { scale: 0.82, duration: 0.06, ease: "power2.in", transformOrigin: "10% 10%" }, t);
+        tl.to("#p-cursor", { scale: 1, duration: 0.1, ease: "power2.out" }, t + 0.06);
+      };
+      tl.fromTo("#p-cursor", { x: 2000, y: 1300 }, { ...at(60, 487), duration: 0.6, ease: "power3.out" }, 0.8);
+      click(1.5);
+      tl.fromTo("#p-dim", { opacity: 0 }, { opacity: 0.35, duration: 0.2 }, 1.65);
+      tl.fromTo("#p-modal", { opacity: 0, scale: 0.94 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out" }, 1.65);
+      tl.to("#p-cursor", { ...at(712, 357), duration: 0.5, ease: "power3.inOut" }, 2.2);
+      click(2.95);
+      // Iris from the confirm click into the number.
+      const ip = at(712, 357);
+      tl.fromTo("#p-num", { clipPath: `circle(0px at ${ip.x + 10}px ${ip.y + 8}px)` }, { clipPath: `circle(2400px at ${ip.x + 10}px ${ip.y + 8}px)`, duration: 0.4, ease: "power3.in" }, 3.6);
+      const n = { v: 0 };
+      tl.fromTo(n, { v: 0 }, { v: 1909.09, duration: 1.1, ease: "power2.out", onUpdate: () => {
+        document.getElementById("p-out").textContent = n.v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      } }, 3.75);
+      tl.fromTo("#p-num-cap", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 4.9);
+      // The receipts.
+      document.querySelectorAll("#p-l-title span").forEach((w, i) =>
+        tl.fromTo(w, { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, 6.25 + i * 0.1));
+      document.querySelectorAll(".p-l").forEach((r, i) =>
+        tl.fromTo(r, { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: "expo.out" }, 6.6 + i * 0.22));
+      tl.fromTo("#p-l-sub", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.3, ease: "power3.out" }, 6.5);
+      tl.fromTo("#p-foot", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 7.8);
+      window.__timelines["payout"] = tl;
+    })();
+  </script>
+</template>

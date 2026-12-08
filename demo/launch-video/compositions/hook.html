@@ -1,0 +1,37 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: #1b0f13; font-family: "Geist", sans-serif; }
+    #hook-cv { position: absolute; left: -167px; top: 0; width: 2254px; height: 1080px; }
+    #hook-dim { position: absolute; inset: 0; background: #1b0f13; opacity: 0; }
+    #hook-title { position: absolute; left: 140px; top: 300px; color: #fcfbf7; font-weight: 800; font-size: 220px; line-height: 0.92; letter-spacing: -0.05em; }
+    #hook-title span { display: inline-block; opacity: 0; }
+    #hook-title .accent { color: #ed8680; }
+  </style>
+  <div id="root" data-composition-id="hook" data-width="1920" data-height="1080">
+    <canvas id="hook-cv" width="2254" height="1080"></canvas>
+    <div id="hook-dim"></div>
+    <h1 id="hook-title" data-hold class="clip" data-start="0" data-duration="9" data-track-index="2">
+      <span>Every</span> <span>game</span><br /><span>has</span> <span>a</span> <span class="accent">crowd.</span>
+    </h1>
+  </div>
+  <script>
+    (function () {
+      const cv = document.getElementById("hook-cv");
+      const F = window.RiftfallFilm;
+      const clock = { t: 10.22 };
+      const paint = () => F.draw(cv, clock.t, { still: clock.t >= 14.22 });
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo(clock, { t: 10.22 }, { t: 14.22, duration: 4, ease: "none", onUpdate: paint }, 0);
+      tl.fromTo("#hook-dim", { opacity: 0 }, { opacity: 0.74, duration: 0.35, ease: "power2.inOut" }, 4.0);
+      const words = document.querySelectorAll("#hook-title span");
+      words.forEach((w, i) => {
+        const at = i < 2 ? 4.35 + i * 0.12 : 5.15 + (i - 2) * 0.12;
+        tl.fromTo(w, { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, at);
+      });
+      tl.to(words, { opacity: 0, filter: "blur(8px)", duration: 0.2, ease: "power3.in", stagger: 0.04 }, 8.6);
+      paint();
+      window.__timelines["hook"] = tl;
+    })();
+  </script>
+</template>

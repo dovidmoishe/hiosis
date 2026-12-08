@@ -1,0 +1,70 @@
+<template>
+  <style>
+    @font-face { font-family: "Geist"; src: url("assets/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    @font-face { font-family: "Geist Mono"; src: url("assets/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; }
+    #root { position: absolute; inset: 0; overflow: hidden; background: #f0efea; font-family: "Geist", sans-serif; color: #292323; }
+    .r-title { position: absolute; left: 120px; font-weight: 800; font-size: 120px; letter-spacing: -0.05em; line-height: 0.95; }
+    .r-title span { display: inline-block; }
+    .r-title .accent { color: #c92b3b; }
+    #r-a-title { top: 330px; }
+    #r-code { position: absolute; left: 1010px; top: 150px; width: 820px; height: 780px; background: #1d1b21; border-radius: 22px; padding: 52px 54px; font-family: "Geist Mono", monospace; font-size: 30px; line-height: 1.65; color: #ece6e2; }
+    #r-code div { white-space: pre; opacity: 0; }
+    #r-code .k { color: #ed8680; }
+    #r-code .m { color: #b3aaa6; }
+    #r-code .v { color: #f3d4ae; }
+    #r-b-title { top: 120px; left: 0; right: 0; text-align: center; font-size: 110px; }
+    #r-table { position: absolute; left: 160px; right: 160px; top: 380px; border: 1px solid #dedbd4; border-radius: 6px; overflow: hidden; background: #fffefa; font-size: 34px; }
+    .r-row { display: grid; grid-template-columns: 1.1fr 1.6fr 1.1fr 1.1fr 1.1fr 1.6fr; align-items: center; height: 120px; padding: 0 40px; border-top: 1px solid #e6e2dc; }
+    .r-row.h { background: #ebe9e3; height: 84px; border-top: 0; font-size: 28px; font-weight: 600; letter-spacing: 0.08em; color: #564d4b; }
+    .r-row b { font-weight: 700; }
+    .r-tag { justify-self: start; padding: 8px 20px; border-radius: 999px; font-size: 26px; font-weight: 600; }
+    .r-q { background: #d7e1d6; color: #2c4a30; }
+    .r-e { background: #f3c8c4; color: #6e1a2a; }
+  </style>
+  <div id="root" data-composition-id="report" data-width="1920" data-height="1080">
+    <div id="r-a" class="clip" style="position:absolute;inset:0" data-start="0" data-duration="5.6" data-track-index="1">
+      <h2 id="r-a-title" class="r-title"><span>The</span> <span>game</span><br /><span>reports</span> <span>its</span> <span>own</span><br /><span class="accent">result</span></h2>
+      <div id="r-code">
+        <div><span class="k">POST</span> /api/v1/matches/{id}</div>
+        <div>     /game-events/finish</div>
+        <div class="m">X-Game-Key: ••••••••••••••••</div>
+        <div> </div>
+        <div>{</div>
+        <div>  <span class="m">"eventId":</span> &lt;uuid&gt;,</div>
+        <div>  <span class="m">"teams":</span> [<span class="v">&lt;falcon&gt;</span>, <span class="v">&lt;zanta&gt;</span>],</div>
+        <div>  <span class="m">"stocks":</span> [<span class="v">1</span>, <span class="v">0</span>],</div>
+        <div>  <span class="m">"outcome":</span> <span class="k">"first"</span></div>
+        <div>}</div>
+      </div>
+    </div>
+    <div id="r-b" data-hold class="clip" style="position:absolute;inset:0" data-start="5.6" data-duration="4.4" data-track-index="1">
+      <h2 id="r-b-title" class="r-title"><span>Standings</span> <span>publish</span> <span>themselves</span></h2>
+      <div id="r-table">
+        <div class="r-row h"><span>PLACE</span><span>TEAM</span><span>PLAYED</span><span>W / L</span><span>POINTS</span><span>PROGRESS</span></div>
+        <div class="r-row"><span>1</span><b>Falcon</b><span>1</span><span>1 / 0</span><span>1</span><span class="r-tag r-q">qualified</span></div>
+        <div class="r-row"><span>2</span><b>Zanta</b><span>1</span><span>0 / 1</span><span>0</span><span class="r-tag r-e">eliminated</span></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const words = (sel, at, gap) =>
+        document.querySelectorAll(sel).forEach((w, i) =>
+          tl.fromTo(w, { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power4.out" }, at + i * gap));
+      tl.fromTo("#r-code", { x: 900 }, { x: 0, duration: 0.6, ease: "expo.out" }, 0);
+      words("#r-a-title span", 0.35, 0.1);
+      // The request arrives line by line, as the host sends it.
+      document.querySelectorAll("#r-code div").forEach((l, i) =>
+        tl.fromTo(l, { opacity: 0 }, { opacity: 1, duration: 0.05 }, 1.2 + i * 0.22));
+      tl.fromTo("#r-code", { boxShadow: "0 0 0 0px #ed868000" }, { boxShadow: "0 0 0 6px #ed8680", duration: 0.15, ease: "power2.out" }, 4.0);
+      // Carry the result into the published table.
+      tl.to("#r-code", { scale: 0.6, x: -400, opacity: 0, filter: "blur(6px)", duration: 0.35, ease: "power3.in" }, 5.25);
+      words("#r-b-title span", 5.7, 0.1);
+      tl.fromTo("#r-table", { y: 120, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: "expo.out" }, 5.65);
+      document.querySelectorAll("#r-table .r-row:not(.h)").forEach((r, i) =>
+        tl.fromTo(r, { opacity: 0, x: -50 }, { opacity: 1, x: 0, duration: 0.4, ease: "expo.out" }, 6.2 + i * 0.25));
+      window.__timelines["report"] = tl;
+    })();
+  </script>
+</template>

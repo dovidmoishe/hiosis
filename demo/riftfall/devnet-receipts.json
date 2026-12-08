@@ -1,0 +1,37 @@
+{
+  "network": "Solana Devnet",
+  "fixture": "30e53d69-5019-4fe8-b134-b4bab8a8aa37",
+  "tournament": "c6567bf1-f729-455e-8a07-de9804b1bed6",
+  "market": "GJV23jZo3sgL4TFojcfMgd6LvFd49LwSD3BLPVHgkpr4",
+  "finishes": [
+    {
+      "outcome": "first",
+      "stocks": [
+        1,
+        0
+      ],
+      "status": "published"
+    }
+  ],
+  "asset": "Test USDC",
+  "buyCost": "1.010000",
+  "fee": "0.010000",
+  "traderClaim": "1.909090",
+  "returnedPoolCollateral": "9.090910",
+  "platformFee": "0.005000",
+  "winningLineup": "0.004500",
+  "perPlayer": "0.002250",
+  "tournamentPool": "0.000500",
+  "perRankedTeam": "0.000250",
+  "signatures": {
+    "purchase": "3EpceViVvZK74x4kUeryrfPPscMcNqhthD97WRPxzZKcYQtsZE1BXHygXtusRxR7yHQ7QXYDvnPbSNEzZNwx1eQj",
+    "redemption": "7J4a8GqLVThnhUea6ENjwFVDg9Ef26CSeqje4NbEcStKRVbCF4BBLuNvgV1WDgGHomLp2swoUJ3mNzbcuSWtNF7",
+    "playerClaim": "3jLVcvN3o5RY62Dhbm9ciYHKkotNhXL6HSinh2s9mD8WePTwiR1y2RHaBjVCmgNdzCb1zBs2HjYeitbFuL58cPND",
+    "secondPlayerClaim": "26LyoVJ21bszWW1iLc1NciAjNCXtvrAg5ntHKUDGnoksR5SXLkQEWzCdQ5LfbXTVFy7aKWsarQZW7zp9yA88GiuJ",
+    "standingsPayout": "cUvkwHdDk5kivGsZFFZDgR9txSaLWWAV1An7o2dkDS2F1FKJAoZtHtTZ5xNNsKSaZjZ5g1W6UyvcHRKcdfPBvZe",
+    "market.closed": "YAyHUNjrAur75vQRNh2NijAXn78J1Tir6kgJHefrZeyB5GFbSDGK1WS1e4s93eo5SB8FNF54iWCe6D93KRP6AvM",
+    "market.proposed": "4T655HndTqQqA61r6vAVeLmdujpgyvoE8qckXfQt1cUteehXuSxmeMZaEuhrzYsajmX6hVV7goaFt51jdK9r9nyz",
+    "market.finalized": "Q4ACcfG4hfU9YyftkEZGu6DL88FRWyyh6T3z4kJFX1JJKaGwYaqMTzhTFvAnbN8NFdaRB7fg37fYfnNRjpxDgFm",
+    "market.distributed": "56W4D7UNryH69AqntFoZ66H3WSVdc2b34JJ9fjS6rnMDDGwW967F7wEpFvFadVqEQFLSq5iThmKNeBMtaWq4h1J6"
+  }
+}
