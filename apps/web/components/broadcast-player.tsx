@@ -65,7 +65,8 @@ export function BroadcastPlayer({
   const video = useRef<HTMLVideoElement>(null),
     room = useRef<Room | null>(null),
     joined = useRef<string | null>(null),
-    generation = useRef(0);
+    generation = useRef(0),
+    pollError = useRef("");
   function disconnect() {
     generation.current++;
     const r = room.current;
@@ -90,7 +91,8 @@ export function BroadcastPlayer({
         const s = await api<StreamStatus>("broadcast", `status/${matchId}`);
         if (!alive) return;
         setStatus(s);
-        setError("");
+        setError((current) => (current === pollError.current ? "" : current));
+        pollError.current = "";
         if (
           joined.current &&
           (s.sessionId !== joined.current || s.state !== "live")
@@ -100,7 +102,8 @@ export function BroadcastPlayer({
         if (alive) {
           disconnect();
           setStatus(null);
-          setError(message(e));
+          pollError.current = message(e);
+          setError(pollError.current);
         }
       } finally {
         pending = false;

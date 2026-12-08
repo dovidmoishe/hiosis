@@ -99,7 +99,7 @@ export default async function Tournaments({
               defaultValue={params.get("category") ?? ""}
             >
               <option value="">All organisers</option>
-              <option value="official">Official Immortalz</option>
+              <option value="official">Official Hiosis</option>
               <option value="community">Community-organised</option>
               <option value="publisher">Game-organised</option>
             </select>

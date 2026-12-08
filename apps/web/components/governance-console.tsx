@@ -1,4 +1,5 @@
 'use client';
+import { message as errorText } from '@/lib/catalogue-client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { VerifyStaff } from './admin-controls';
@@ -77,7 +78,7 @@ export function GovernanceConsole({
       setData(await request(platform ? 'platform' : 'workspace'));
       setError('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Connection interrupted');
+      setError(errorText(e));
     }
   }
   useEffect(() => {
@@ -87,7 +88,7 @@ export function GovernanceConsole({
         if (active) setData(d);
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) setError(errorText(e));
       });
     return () => {
       active = false;
@@ -111,7 +112,7 @@ export function GovernanceConsole({
       setNotice('Change saved.');
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to save');
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -160,7 +161,7 @@ export function GovernanceConsole({
             );
             setNotice('Account search complete.');
           } catch (e) {
-            setError(e instanceof Error ? e.message : 'Search failed');
+            setError(errorText(e));
           } finally {
             setBusy(false);
           }

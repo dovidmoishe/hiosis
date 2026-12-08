@@ -1,4 +1,5 @@
 "use client";
+import { fetchJson } from "./catalogue-client";
 export { message } from "./catalogue-client";
 export async function competitionRequest<T>(
   domain:
@@ -15,14 +16,13 @@ export async function competitionRequest<T>(
   path: string,
   body?: unknown,
 ): Promise<T> {
-  const response = await fetch(`/api/${domain}/${path}`, {
+  const { response, data } = await fetchJson<T>(`/api/${domain}/${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
     signal: AbortSignal.timeout(30000),
   });
-  const data = await response.json();
   if (response.status === 401)
     window.dispatchEvent(new Event("hiosis:session-expired"));
   if (!response.ok)
@@ -31,7 +31,7 @@ export async function competitionRequest<T>(
         ? data.error.message
         : "Check the fields and try again.",
     );
-  return data as T;
+  return data;
 }
 export type Check = {
   key: string;

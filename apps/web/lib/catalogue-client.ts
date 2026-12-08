@@ -30,14 +30,13 @@ export async function catalogueRequest<T>(
   path: string,
   body?: unknown,
 ): Promise<T> {
-  const response = await fetch(`/api/catalogue/${path}`, {
+  const { response, data } = await fetchJson<T>(`/api/catalogue/${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
     signal: AbortSignal.timeout(30000),
   });
-  const data = await response.json();
   if (response.status === 401)
     window.dispatchEvent(new Event("hiosis:session-expired"));
   if (!response.ok)
@@ -49,9 +48,26 @@ export async function catalogueRequest<T>(
           : "Check the fields and try again.",
       response.status,
     );
-  return data as T;
+  return data;
+}
+export const interrupted = "Connection interrupted. Try again.";
+const dropped = (error: unknown) =>
+  error instanceof TypeError ||
+  error instanceof SyntaxError ||
+  (error instanceof Error &&
+    (error.name === "TimeoutError" || error.name === "AbortError"));
+export async function fetchJson<T>(url: string, init: RequestInit) {
+  try {
+    const response = await fetch(url, init);
+    return {
+      response,
+      data: (await response.json()) as T & { error?: { message?: unknown } },
+    };
+  } catch (error) {
+    throw dropped(error) ? new Error(interrupted) : error;
+  }
 }
 export const message = (error: unknown) =>
-  error instanceof Error ? error.message : "Connection interrupted. Try again.";
+  error instanceof Error && !dropped(error) ? error.message : interrupted;
 export const formatName = (name: string) =>
   name === "single_elimination" ? "Single elimination" : "Placement heats";
