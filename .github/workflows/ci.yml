@@ -61,3 +61,31 @@ jobs:
           echo "PG_DUMP_PATH=$RUNNER_TEMP/pg17/pg_dump" >> "$GITHUB_ENV"
           echo "PG_RESTORE_PATH=$RUNNER_TEMP/pg17/pg_restore" >> "$GITHUB_ENV"
       - run: pnpm smoke:backup
+  program:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: programs/fixture-market
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-build-sbf
+            ~/.cargo/registry
+            ~/.cache/solana
+            programs/fixture-market/target
+          key: program-${{ runner.os }}-sbf-4.6.0-${{ hashFiles('programs/fixture-market/Cargo.lock') }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: install cargo-build-sbf
+        run: command -v cargo-build-sbf || cargo install cargo-build-sbf@4.6.0 --locked
+      - run: cargo build-sbf --arch v0
+      - run: pip install solders==0.27.1
+      - run: python tests/lifecycle.py -v
