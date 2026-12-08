@@ -90,9 +90,13 @@ export async function addPasskey(account: Account, rpId: string) {
 }
 
 export async function logout(all = false) {
-  await authRequest(all ? 'logout-all' : 'logout', {});
-  const { client } = await keyClient();
-  await client.clear();
+  try {
+    await authRequest(all ? 'logout-all' : 'logout', {});
+  } finally {
+    // Remove the browser signing key even when the server session already expired.
+    const { client } = await keyClient();
+    await client.clear();
+  }
 }
 export function authMessage(error: unknown) {
   if (signingCredentialUnavailable(error)) return 'Turnkey could not verify this browser credential. Continue with your account email to sign in again.';

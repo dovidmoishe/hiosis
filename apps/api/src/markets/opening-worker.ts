@@ -102,6 +102,7 @@ export class OpeningWorker {
   // which is saved before its first broadcast.
   private async process(id: string, tournament: string) {
     const observation = await this.chain.observe(id, tournament);
+    let claimed = false;
     const plan = await this.locked<
       | { broadcast: string }
       | {
@@ -148,7 +149,12 @@ export class OpeningWorker {
       // One preparation per tournament at a time keeps the budget check honest.
       if (preparing.has(tournament)) return null;
       preparing.add(tournament);
+      claimed = true;
       return { binding, cutoff: terms!.cutoff, seed: terms!.seed };
+    }).catch((error: unknown) => {
+      // A failed commit must not leave the tournament marked as preparing.
+      if (claimed) preparing.delete(tournament);
+      throw error;
     });
     if (!plan) return;
     if ('broadcast' in plan) return this.chain.broadcast(plan.broadcast);

@@ -10,6 +10,7 @@ import {
 import { ReadinessResult } from "./readiness";
 import { VerifyStaff } from "./admin-controls";
 import { DisclosureIcon } from "./icons";
+import { MAX_TIMER_MS } from "@/lib/timers";
 const defaults = {
   schemaVersion: 1,
   mode: "preparation",
@@ -121,7 +122,7 @@ export function EligibilityManager() {
       if (!until) return;
       const left = Date.parse(until) - Date.now();
       if (left <= 0) clear();
-      else timer = setTimeout(clear, left);
+      else timer = setTimeout(check, Math.min(left, MAX_TIMER_MS));
     };
     check();
     window.addEventListener("focus", check);

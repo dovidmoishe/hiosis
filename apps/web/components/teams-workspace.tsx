@@ -8,6 +8,7 @@ import { competitionRequest as api, message } from "@/lib/competition-client";
 import { TeamReadiness } from "./readiness";
 import { DisclosureIcon, Icon } from "./icons";
 import { VerifyStaff } from "./admin-controls";
+import { MAX_TIMER_MS } from "@/lib/timers";
 type Member = {
   id: string;
   userId: string;
@@ -102,7 +103,7 @@ export function TeamsWorkspace({ hasSession }: { hasSession: boolean }) {
       if (!workspace?.sessionExpiresAt) return;
       const left = Date.parse(workspace.sessionExpiresAt) - Date.now();
       if (left <= 0) clear();
-      else timer = setTimeout(clear, left);
+      else timer = setTimeout(check, Math.min(left, MAX_TIMER_MS));
     };
     check();
     window.addEventListener("focus", check);

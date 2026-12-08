@@ -516,9 +516,8 @@ try {
     .getByRole("heading", { name: "Revision 1 / draft", exact: true })
     .waitFor();
   await audience.goto(`${origin}/matches/${match.id}`);
-  await audience
-    .getByRole("heading", { name: "Match result", exact: true })
-    .waitFor();
+  // The match page's level-one heading is its scoreboard.
+  await audience.getByRole("heading", { level: 1 }).waitFor();
   assert.equal(
     await audience.getByText("Verified revision 1", { exact: true }).count(),
     0,
@@ -647,12 +646,15 @@ try {
   await mkdir(`${root}.local/mvp-captures`, { recursive: true });
   for (const [route, label, heading] of [
     [`/tournaments/${event.id}`, "final", "Final standings"],
-    [`/matches/${match.id}`, "match", "Match result"],
+    [`/matches/${match.id}`, "match", null],
     [`/teams/${championId}`, "history", "Competitive history"],
   ]) {
     await audience.goto(`${origin}${route}`);
     await audience
-      .getByRole("heading", { name: heading, exact: true })
+      .getByRole(
+        "heading",
+        heading ? { name: heading, exact: true } : { level: 1 },
+      )
       .waitFor();
     await audience.evaluate(() => document.fonts.ready);
     for (const width of [320, 390, 768, 1440]) {

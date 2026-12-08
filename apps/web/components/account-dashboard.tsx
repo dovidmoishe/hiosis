@@ -1,5 +1,6 @@
 'use client';
 
+import { MAX_TIMER_MS } from '@/lib/timers';
 import { DisclosureIcon, Icon } from './icons';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -23,7 +24,10 @@ export function AccountDashboard() {
   }, []);
   useEffect(() => {
     if (!account?.session.expiresAt) return;
-    const timer = window.setTimeout(() => { setAccount(null); setNotice('Your session expired. Sign in again to continue.'); }, Math.max(0, new Date(account.session.expiresAt).getTime() - Date.now()));
+    const left = new Date(account.session.expiresAt).getTime() - Date.now();
+    // A longer delay would overflow the browser timer and fire immediately.
+    if (left > MAX_TIMER_MS) return;
+    const timer = window.setTimeout(() => { setAccount(null); setNotice('Your session expired. Sign in again to continue.'); }, Math.max(0, left));
     return () => window.clearTimeout(timer);
   }, [account]);
   async function refresh() {

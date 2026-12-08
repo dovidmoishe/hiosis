@@ -135,6 +135,7 @@ export class MarketsService {
     const candidates = await this.database.db.execute<{ fixture: string }>(sql`
       select m.id as fixture ${publicParticipants}
       where ${eligible} and m.state in ('scheduled','awaiting_attendance') and m.scheduled_at>now()
+      and exists(select 1 from market_automation ma where ma.tournament_id=m.tournament_id and ma.enabled)
       and not exists(select 1 from fixture_lineup_payouts l where l.participant_id=mp.id)
       and not exists(select 1 from fixture_payout_wallets w where w.participant_id=mp.id)
       group by m.id order by m.id`);
@@ -343,6 +344,12 @@ export class MarketsService {
     };
   }
   private async load(id: string) {
+    const visible = await this.database.db.execute(
+      sql`select 1 from matches m join tournaments t on t.id=m.tournament_id join games g on g.id=t.game_id left join organisations o on o.id=t.organisation_id
+      where m.id=${id} and ${publicEventVisible}`,
+    );
+    if (!visible.rows.length)
+      throw new NotFoundException('Published knockout fixture not found');
     const chain = await this.devnet();
     const { binding, live } = await this.market(id, chain);
     const {

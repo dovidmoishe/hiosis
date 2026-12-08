@@ -607,7 +607,7 @@ export function CompetitionWorkspace() {
       {selected && (
         <section className="catalogue-profile">
           <h2>{selected.name}</h2>
-          {managed.some(e => e.id === selected.id) && <MarketSettings key={selected.id} id={selected.id} />}
+          {managed.some(e => e.id === selected.id) && <MarketSettings key={`market-${selected.id}`} id={selected.id} />}
           {selected.state !== "draft" && (
             <Link className="text-link" href={`/tournaments/${selected.id}`}>
               Open public tournament
@@ -855,7 +855,7 @@ export function CompetitionWorkspace() {
               selected.state,
             ) && (
               <LateEntryForm
-                key={selected.id}
+                key={`late-${selected.id}`}
                 gameId={selected.gameId}
                 tournamentId={selected.id}
                 onSaved={() => void select(selected)}
