@@ -4,7 +4,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, lte, sql } from 'drizzle-orm';
 import { DatabaseService } from '../../lib/db/database.service';
 import {
   auditEvents,
@@ -96,6 +96,17 @@ export class WorkService {
       throw new BadRequestException('Invalid idempotency key');
     const hash = createHash('sha256').update(canonical(input)).digest('hex');
     return this.database.db.transaction(async (tx) => {
+      // An expired key may be reused for a new request.
+      await tx
+        .delete(idempotencyKeys)
+        .where(
+          and(
+            eq(idempotencyKeys.actorId, actorId),
+            eq(idempotencyKeys.operation, operation),
+            eq(idempotencyKeys.key, key),
+            lte(idempotencyKeys.expiresAt, new Date()),
+          ),
+        );
       const inserted = await tx
         .insert(idempotencyKeys)
         .values({
