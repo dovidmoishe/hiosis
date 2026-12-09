@@ -5,7 +5,7 @@ export default function NotFound() {
     <Shell>
       <section className="empty-state">
         <h1>Page not found.</h1>
-        <Link className="button" href="/">
+        <Link className="button" href="/arena">
           Back to arena
         </Link>
       </section>

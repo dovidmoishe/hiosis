@@ -7,7 +7,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return <div className="app-shell">
     <a className="skip-link" href="#main">Skip to content</a>
     <aside className="sidebar" aria-label="Main navigation">
-      <Link className="brand" href="/" aria-label="Hiosis home"><HiosisBrand/></Link>
+      <Link className="brand" href="/arena" aria-label="Hiosis arena"><HiosisBrand/></Link>
       <Navigation/>
     </aside>
     <div className="main-column">

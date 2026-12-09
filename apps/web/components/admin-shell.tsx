@@ -7,7 +7,7 @@ import type { StaffAccess } from '@/lib/admin-types';
 export function AdminShell({ access, children }: { access?: StaffAccess; children: React.ReactNode }) {
   return <div className="admin-shell"><a className="skip-link" href="#admin-main">Skip to content</a>
     <aside className="admin-sidebar"><Link className="brand" href="/admin" aria-label="Hiosis administration"><HiosisBrand/></Link><span className="admin-workspace-label">CONTROL ROOM</span><AdminNavigation capabilities={access?.capabilities ?? ['admin:access']}>
-      <div className="admin-sidebar-footer"><Link href="/dashboard">Your account</Link><Link href="/">Back to arena</Link></div></AdminNavigation></aside>
+      <div className="admin-sidebar-footer"><Link href="/dashboard">Your account</Link><Link href="/arena">Back to arena</Link></div></AdminNavigation></aside>
     <div className="admin-column"><header className="admin-topbar"><div><span className="admin-section-label">HIOSIS / ADMINISTRATION</span><span className="admin-staff-name">{access?.user.displayName ?? 'Staff workspace'}</span></div><span className="admin-access-badge"><Icon name="passkey" size={15}/>{access?.verified ? 'Verified session' : 'Restricted access'}</span></header>
       <main id="admin-main" tabIndex={-1}>{access?.verified && access.verifiedUntil ? <AdminSessionBoundary until={access.verifiedUntil}>{children}</AdminSessionBoundary> : children}</main></div>
   </div>;

@@ -489,7 +489,7 @@ try {
   await audience.getByRole("button",{name:"Filters",exact:true}).click();
   assert.equal(await audience.getByLabel("Organiser category").isVisible(), true);
   await audience.setViewportSize({width:1440,height:1000});
-  await audience.goto(origin);
+  await audience.goto(`${origin}/arena`);
   await audience
     .getByRole("heading", { name: "Browser championship", exact: true })
     .waitFor();

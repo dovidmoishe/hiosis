@@ -9,7 +9,7 @@ const groups = [
   {
     name: "Explore",
     links: [
-      { href: "/", label: "Arena", icon: "arena" },
+      { href: "/arena", label: "Arena", icon: "arena" },
       { href: "/tournaments", label: "Tournaments", icon: "tournament" },
     ],
   },
