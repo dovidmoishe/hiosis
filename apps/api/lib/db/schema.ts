@@ -2311,3 +2311,20 @@ export const teamChatReports = pgTable(
   },
   (t) => [unique('team_chat_report_uq').on(t.messageId, t.reporterId)],
 );
+
+export const waitlistSignups = pgTable(
+  'waitlist_signups',
+  {
+    id: id(),
+    email: text('email').notNull(),
+    role: text('role').notNull(),
+    createdAt: created(),
+  },
+  (t) => [
+    uniqueIndex('waitlist_signups_email_uq').on(sql`lower(${t.email})`),
+    check(
+      'waitlist_signups_role_ck',
+      sql`${t.role} in ('player', 'organiser', 'fan', 'studio')`,
+    ),
+  ],
+);

@@ -8,6 +8,7 @@ import { BroadcastModule } from './broadcast/broadcast.module';
 import { ReviewsModule } from './reviews/reviews.module';
 import { MatchOpsModule } from './match-ops/match-ops.module';
 import { CompetitionsModule } from './competitions/competitions.module';
+import { WaitlistModule } from './waitlist/waitlist.module';
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -28,6 +29,7 @@ import { AdminModule } from './admin/admin.module';
     CatalogueModule,
     TeamsModule,
     CompetitionsModule,
+    WaitlistModule,
     MatchOpsModule,
     MarketsModule,
     BroadcastModule,

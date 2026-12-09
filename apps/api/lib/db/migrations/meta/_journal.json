@@ -120,6 +120,13 @@
       "when": 1796690514703,
       "tag": "0016_notification_created_index",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796764619141,
+      "tag": "0017_waitlist_signups",
+      "breakpoints": true
     }
   ]
 }
